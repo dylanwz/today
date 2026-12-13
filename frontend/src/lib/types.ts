@@ -17,6 +17,7 @@ export interface Trackable {
 export interface RecordGroup {
   record_group_id: string;
   trackable_id: string;
+  parent_record_group_id: string | null;
   name: string;
   sort_order: number | null;
 }
@@ -62,6 +63,7 @@ export interface EntryFlagPayload {
 export interface EntryRowPayload {
   row_id: string;
   record_group_id: string;
+  parent_row_id: string | null;
   position: number;
 }
 

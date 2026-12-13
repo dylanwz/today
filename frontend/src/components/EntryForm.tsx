@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchLatestEntry, fetchTrackableSchema, postEntry } from '../lib/api';
 import type {
   EntryFlagPayload,
@@ -24,11 +24,16 @@ interface Props {
 }
 
 type ValueMap = Record<string, string | boolean>;
-type GroupRowsMap = Record<string, string[]>;
+type TopRowsMap = Record<string, string[]>; // level1RecordGroupId -> parentRowId[]
+type ChildRowsMap = Record<string, string[]>; // `${parentRowId}:${childRecordGroupId}` -> childRowId[]
 type SelectedFlagsMap = Record<string, { fullDay: boolean }>;
 
 function valKey(rowId: string | null, propertyId: string) {
   return `${rowId ?? 'root'}:${propertyId}`;
+}
+
+function childRowsKey(parentRowId: string, childRecordGroupId: string) {
+  return `${parentRowId}:${childRecordGroupId}`;
 }
 
 function formatGroupLabel(name: string) {
@@ -51,7 +56,8 @@ export function EntryForm({
   const [recordGroups, setRecordGroups] = useState<RecordGroup[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
-  const [groupRows, setGroupRows] = useState<GroupRowsMap>({});
+  const [topRows, setTopRows] = useState<TopRowsMap>({});
+  const [childRows, setChildRows] = useState<ChildRowsMap>({});
   const [values, setValues] = useState<ValueMap>({});
   const [selectedFlags, setSelectedFlags] = useState<SelectedFlagsMap>({});
   const [note, setNote] = useState('');
@@ -59,6 +65,27 @@ export function EntryForm({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
+
+  const topLevelProperties = useMemo(
+    () => properties.filter((p) => p.record_group_id === null),
+    [properties]
+  );
+
+  const topLevelGroups = useMemo(
+    () => recordGroups.filter((rg) => rg.parent_record_group_id === null),
+    [recordGroups]
+  );
+
+  const childGroupsByParent = useMemo(() => {
+    const map = new Map<string, RecordGroup[]>();
+    for (const rg of recordGroups) {
+      if (!rg.parent_record_group_id) continue;
+      const list = map.get(rg.parent_record_group_id) ?? [];
+      list.push(rg);
+      map.set(rg.parent_record_group_id, list);
+    }
+    return map;
+  }, [recordGroups]);
 
   useEffect(() => {
     function onEsc(e: KeyboardEvent) {
@@ -83,23 +110,51 @@ export function EntryForm({
         ]);
         if (!active) return;
 
-        setRecordGroups(schemaRes.record_groups);
-        setProperties(schemaRes.properties);
+        const rgs = schemaRes.record_groups;
+        const props = schemaRes.properties;
+        setRecordGroups(rgs);
+        setProperties(props);
         setTags(schemaRes.tags);
 
-        const initialRows: GroupRowsMap = {};
+        const level1Groups = rgs.filter((rg) => rg.parent_record_group_id === null);
+        const childMap = new Map<string, RecordGroup[]>();
+        for (const rg of rgs) {
+          if (!rg.parent_record_group_id) continue;
+          const list = childMap.get(rg.parent_record_group_id) ?? [];
+          list.push(rg);
+          childMap.set(rg.parent_record_group_id, list);
+        }
+
+        const initialTopRows: TopRowsMap = {};
+        const initialChildRows: ChildRowsMap = {};
         const initialValues: ValueMap = {};
         const rowIdMap = new Map<string, string>();
 
         if (latestRes.entry) {
-          const sortedRows = [...latestRes.entry.rows].sort((a, b) => a.position - b.position);
-          for (const row of sortedRows) {
+          const parentEntryRows = latestRes.entry.rows
+            .filter((r) => !r.parent_row_id)
+            .sort((a, b) => a.position - b.position);
+          const childEntryRows = latestRes.entry.rows
+            .filter((r) => Boolean(r.parent_row_id))
+            .sort((a, b) => a.position - b.position);
+
+          for (const row of parentEntryRows) {
             const freshRowId = crypto.randomUUID();
             rowIdMap.set(row.row_id, freshRowId);
-            initialRows[row.record_group_id] = [
-              ...(initialRows[row.record_group_id] ?? []),
+            initialTopRows[row.record_group_id] = [
+              ...(initialTopRows[row.record_group_id] ?? []),
               freshRowId,
             ];
+          }
+
+          for (const row of childEntryRows) {
+            if (!row.parent_row_id) continue;
+            const freshParentId = rowIdMap.get(row.parent_row_id);
+            if (!freshParentId) continue;
+            const freshChildId = crypto.randomUUID();
+            rowIdMap.set(row.row_id, freshChildId);
+            const key = childRowsKey(freshParentId, row.record_group_id);
+            initialChildRows[key] = [...(initialChildRows[key] ?? []), freshChildId];
           }
 
           for (const v of latestRes.entry.values) {
@@ -114,13 +169,26 @@ export function EntryForm({
           }
         }
 
-        for (const rg of schemaRes.record_groups) {
-          if (!initialRows[rg.record_group_id] || initialRows[rg.record_group_id].length === 0) {
-            initialRows[rg.record_group_id] = [crypto.randomUUID()];
+        // Ensure every level-1 record group starts with at least 1 row,
+        // and every level-1 row has at least 1 row per child record group
+        for (const rg of level1Groups) {
+          if (!initialTopRows[rg.record_group_id] || initialTopRows[rg.record_group_id].length === 0) {
+            initialTopRows[rg.record_group_id] = [crypto.randomUUID()];
+          }
+
+          const children = childMap.get(rg.record_group_id) ?? [];
+          for (const parentRowId of initialTopRows[rg.record_group_id]) {
+            for (const childRg of children) {
+              const key = childRowsKey(parentRowId, childRg.record_group_id);
+              if (!initialChildRows[key] || initialChildRows[key].length === 0) {
+                initialChildRows[key] = [crypto.randomUUID()];
+              }
+            }
           }
         }
 
-        setGroupRows(initialRows);
+        setTopRows(initialTopRows);
+        setChildRows(initialChildRows);
         setValues(initialValues);
       } catch (e) {
         if (active) setError(e instanceof Error ? e.message : 'Failed to load form');
@@ -135,32 +203,80 @@ export function EntryForm({
     };
   }, [trackable.trackable_id]);
 
-  function addGroupRow(recordGroupId: string) {
-    const existing = groupRows[recordGroupId] ?? [];
-    const lastRowId = existing[existing.length - 1] ?? null;
-    const newRowId = crypto.randomUUID();
-
-    if (lastRowId) {
-      const nextValues = { ...values };
-      for (const [k, v] of Object.entries(values)) {
-        if (k.startsWith(`${lastRowId}:`)) {
-          const propertyId = k.slice(lastRowId.length + 1);
-          nextValues[valKey(newRowId, propertyId)] = v;
-        }
+  function copyRowValues(fromRowId: string, toRowId: string, target: ValueMap) {
+    for (const [k, v] of Object.entries(values)) {
+      if (k.startsWith(`${fromRowId}:`)) {
+        const propertyId = k.slice(fromRowId.length + 1);
+        target[valKey(toRowId, propertyId)] = v;
       }
-      setValues(nextValues);
+    }
+  }
+
+  function addTopRow(recordGroupId: string) {
+    const existing = topRows[recordGroupId] ?? [];
+    const lastParentId = existing[existing.length - 1] ?? null;
+    const newParentId = crypto.randomUUID();
+    const children = childGroupsByParent.get(recordGroupId) ?? [];
+
+    const nextValues = { ...values };
+    const nextChildRows = { ...childRows };
+
+    if (lastParentId) {
+      copyRowValues(lastParentId, newParentId, nextValues);
     }
 
-    setGroupRows((prev) => ({
+    // Initialize 1 child row per child group, pre-filled from the previous parent's first child row
+    for (const childRg of children) {
+      const newChildId = crypto.randomUUID();
+      nextChildRows[childRowsKey(newParentId, childRg.record_group_id)] = [newChildId];
+
+      if (lastParentId) {
+        const prevChildren = childRows[childRowsKey(lastParentId, childRg.record_group_id)] ?? [];
+        const sourceChildId = prevChildren[0];
+        if (sourceChildId) {
+          copyRowValues(sourceChildId, newChildId, nextValues);
+        }
+      }
+    }
+
+    setValues(nextValues);
+    setChildRows(nextChildRows);
+    setTopRows((prev) => ({
       ...prev,
-      [recordGroupId]: [...(prev[recordGroupId] ?? []), newRowId],
+      [recordGroupId]: [...(prev[recordGroupId] ?? []), newParentId],
     }));
   }
 
-  function removeGroupRow(recordGroupId: string, rowId: string) {
-    setGroupRows((prev) => ({
+  function removeTopRow(recordGroupId: string, parentRowId: string) {
+    setTopRows((prev) => ({
       ...prev,
-      [recordGroupId]: (prev[recordGroupId] ?? []).filter((id) => id !== rowId),
+      [recordGroupId]: (prev[recordGroupId] ?? []).filter((id) => id !== parentRowId),
+    }));
+  }
+
+  function addChildRow(parentRowId: string, childRecordGroupId: string) {
+    const key = childRowsKey(parentRowId, childRecordGroupId);
+    const existing = childRows[key] ?? [];
+    const lastChildId = existing[existing.length - 1] ?? null;
+    const newChildId = crypto.randomUUID();
+
+    if (lastChildId) {
+      const nextValues = { ...values };
+      copyRowValues(lastChildId, newChildId, nextValues);
+      setValues(nextValues);
+    }
+
+    setChildRows((prev) => ({
+      ...prev,
+      [key]: [...(prev[key] ?? []), newChildId],
+    }));
+  }
+
+  function removeChildRow(parentRowId: string, childRecordGroupId: string, childRowId: string) {
+    const key = childRowsKey(parentRowId, childRecordGroupId);
+    setChildRows((prev) => ({
+      ...prev,
+      [key]: (prev[key] ?? []).filter((id) => id !== childRowId),
     }));
   }
 
@@ -247,24 +363,44 @@ export function EntryForm({
       const rows: EntryRowPayload[] = [];
       const payloadValues: EntryValuePayload[] = [];
 
-      for (const prop of properties) {
-        if (prop.record_group_id === null) {
-          pushPropertyValue(payloadValues, prop, null);
-        }
+      // 1. Top-level regular properties (record_group_id === null)
+      for (const prop of topLevelProperties) {
+        pushPropertyValue(payloadValues, prop, null);
       }
 
-      for (const rg of recordGroups) {
+      // 2. Level-1 record groups and their optional level-2 child record groups
+      for (const rg of topLevelGroups) {
         const rgProps = properties.filter((p) => p.record_group_id === rg.record_group_id);
-        const rowIds = groupRows[rg.record_group_id] ?? [];
+        const childRgs = childGroupsByParent.get(rg.record_group_id) ?? [];
+        const parentRowIds = topRows[rg.record_group_id] ?? [];
 
-        rowIds.forEach((rowId, position) => {
+        parentRowIds.forEach((parentRowId, position) => {
           rows.push({
-            row_id: rowId,
+            row_id: parentRowId,
             record_group_id: rg.record_group_id,
+            parent_row_id: null,
             position,
           });
           for (const prop of rgProps) {
-            pushPropertyValue(payloadValues, prop, rowId);
+            pushPropertyValue(payloadValues, prop, parentRowId);
+          }
+
+          for (const childRg of childRgs) {
+            const childProps = properties.filter(
+              (p) => p.record_group_id === childRg.record_group_id
+            );
+            const cRowIds = childRows[childRowsKey(parentRowId, childRg.record_group_id)] ?? [];
+            cRowIds.forEach((childRowId, childPos) => {
+              rows.push({
+                row_id: childRowId,
+                record_group_id: childRg.record_group_id,
+                parent_row_id: parentRowId,
+                position: childPos,
+              });
+              for (const prop of childProps) {
+                pushPropertyValue(payloadValues, prop, childRowId);
+              }
+            });
           }
         });
       }
@@ -333,8 +469,6 @@ export function EntryForm({
     );
   }
 
-  const topLevelProperties = properties.filter((p) => p.record_group_id === null);
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-pearl-aqua-950/35 p-3 backdrop-blur-[2px] sm:items-center sm:p-4"
@@ -396,15 +530,25 @@ export function EntryForm({
           </div>
         ) : (
           <div className="space-y-4">
+            {/* Top-level regular properties (e.g. Avg HR on Running) */}
             {topLevelProperties.length > 0 && (
-              <div className="flex flex-wrap gap-3 rounded-2xl bg-pearl-aqua-50/70 p-3.5">
-                {topLevelProperties.map((prop) => renderPropertyInput(prop, null))}
+              <div className="space-y-2">
+                {topLevelGroups.length > 0 && (
+                  <span className="text-xs font-bold uppercase tracking-wider text-pearl-aqua-700">
+                    Details
+                  </span>
+                )}
+                <div className="flex flex-wrap gap-3 rounded-2xl border border-pearl-aqua-100 bg-pearl-aqua-50/70 p-3.5">
+                  {topLevelProperties.map((prop) => renderPropertyInput(prop, null))}
+                </div>
               </div>
             )}
 
-            {recordGroups.map((rg) => {
+            {/* Level-1 repeatable record groups (+ optional level-2 nested groups) */}
+            {topLevelGroups.map((rg) => {
               const rgProps = properties.filter((p) => p.record_group_id === rg.record_group_id);
-              const rows = groupRows[rg.record_group_id] ?? [];
+              const childRgs = childGroupsByParent.get(rg.record_group_id) ?? [];
+              const parentRowIds = topRows[rg.record_group_id] ?? [];
               const label = formatGroupLabel(rg.name);
 
               return (
@@ -415,34 +559,130 @@ export function EntryForm({
                     </span>
                     <button
                       type="button"
-                      onClick={() => addGroupRow(rg.record_group_id)}
+                      onClick={() => addTopRow(rg.record_group_id)}
                       className="rounded-full bg-pearl-aqua-900 px-3 py-1 text-xs font-bold text-white transition hover:bg-pearl-aqua-800"
                     >
                       + Add {label}
                     </button>
                   </div>
 
-                  <div className="space-y-2">
-                    {rows.map((rowId, idx) => (
+                  <div className="space-y-2.5">
+                    {parentRowIds.map((parentRowId, idx) => (
                       <div
-                        key={rowId}
-                        className="flex items-end gap-2.5 rounded-2xl border border-pearl-aqua-100 bg-pearl-aqua-50/70 p-3"
+                        key={parentRowId}
+                        className="space-y-2.5 rounded-2xl border border-pearl-aqua-100 bg-pearl-aqua-50/70 p-3"
                       >
-                        <span className="mb-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white text-[11px] font-bold text-pearl-aqua-700 shadow-xs">
-                          {idx + 1}
-                        </span>
-                        <div className="flex min-w-0 flex-1 flex-wrap gap-2.5">
-                          {rgProps.map((prop) => renderPropertyInput(prop, rowId))}
-                        </div>
-                        {rows.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => removeGroupRow(rg.record_group_id, rowId)}
-                            className="mb-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold text-pearl-aqua-600 transition hover:bg-white hover:text-floral-white-800"
-                            aria-label="Remove row"
-                          >
-                            ✕
-                          </button>
+                        {childRgs.length === 0 ? (
+                          /* Flat 1-level row (e.g. Split, Food Item) */
+                          <div className="flex items-end gap-2.5">
+                            <span className="mb-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white text-[11px] font-bold text-pearl-aqua-700 shadow-xs">
+                              {idx + 1}
+                            </span>
+                            <div className="flex min-w-0 flex-1 flex-wrap gap-2.5">
+                              {rgProps.map((prop) => renderPropertyInput(prop, parentRowId))}
+                            </div>
+                            {parentRowIds.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => removeTopRow(rg.record_group_id, parentRowId)}
+                                className="mb-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold text-pearl-aqua-600 transition hover:bg-white hover:text-floral-white-800"
+                                aria-label={`Remove ${label} ${idx + 1}`}
+                              >
+                                ✕
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          /* Nested 2-level card (e.g. Set containing 1+ Drop rows) */
+                          <>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white text-[11px] font-bold text-pearl-aqua-700 shadow-xs">
+                                  {idx + 1}
+                                </span>
+                                <span className="text-xs font-extrabold text-pearl-aqua-900">
+                                  {label} {idx + 1}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                {childRgs.map((childRg) => (
+                                  <button
+                                    key={childRg.record_group_id}
+                                    type="button"
+                                    onClick={() => addChildRow(parentRowId, childRg.record_group_id)}
+                                    className="rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-pearl-aqua-900 shadow-xs ring-1 ring-pearl-aqua-200/80 transition hover:bg-jasmine-100"
+                                  >
+                                    + {formatGroupLabel(childRg.name)}
+                                  </button>
+                                ))}
+                                {parentRowIds.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => removeTopRow(rg.record_group_id, parentRowId)}
+                                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold text-pearl-aqua-600 transition hover:bg-white hover:text-floral-white-800"
+                                    aria-label={`Remove ${label} ${idx + 1}`}
+                                  >
+                                    ✕
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Optional level-1 properties on the parent row */}
+                            {rgProps.length > 0 && (
+                              <div className="flex flex-wrap gap-2.5">
+                                {rgProps.map((prop) => renderPropertyInput(prop, parentRowId))}
+                              </div>
+                            )}
+
+                            {/* Level-2 child rows inside this parent card */}
+                            {childRgs.map((childRg) => {
+                              const childProps = properties.filter(
+                                (p) => p.record_group_id === childRg.record_group_id
+                              );
+                              const cRowIds =
+                                childRows[childRowsKey(parentRowId, childRg.record_group_id)] ?? [];
+
+                              return (
+                                <div key={childRg.record_group_id} className="space-y-2">
+                                  {cRowIds.map((childRowId, childIdx) => (
+                                    <div
+                                      key={childRowId}
+                                      className="flex items-end gap-2 rounded-xl bg-white/75 p-2.5 ring-1 ring-pearl-aqua-100"
+                                    >
+                                      {cRowIds.length > 1 && (
+                                        <span className="mb-2 w-5 shrink-0 text-center font-mono text-[11px] font-bold text-pearl-aqua-600">
+                                          {childIdx + 1}.
+                                        </span>
+                                      )}
+                                      <div className="flex min-w-0 flex-1 flex-wrap gap-2.5">
+                                        {childProps.map((prop) =>
+                                          renderPropertyInput(prop, childRowId)
+                                        )}
+                                      </div>
+                                      {cRowIds.length > 1 && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            removeChildRow(
+                                              parentRowId,
+                                              childRg.record_group_id,
+                                              childRowId
+                                            )
+                                          }
+                                          className="mb-1.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-pearl-aqua-600 transition hover:bg-pearl-aqua-50 hover:text-floral-white-800"
+                                          aria-label={`Remove ${formatGroupLabel(childRg.name)} ${childIdx + 1}`}
+                                        >
+                                          ✕
+                                        </button>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              );
+                            })}
+                          </>
                         )}
                       </div>
                     ))}

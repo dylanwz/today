@@ -132,6 +132,11 @@ export async function registerRoutes(app: FastifyInstance) {
 
     const saved = await createEntryAtomic(body);
     if (!saved.ok) {
+      if (saved.reason === 'INVALID_ROW_NESTING') {
+        return reply
+          .code(400)
+          .send(err('Child rows must reference a top-level parent row in the same entry', true));
+      }
       return reply.code(404).send(err('Specified trackable could not be found', true));
     }
 

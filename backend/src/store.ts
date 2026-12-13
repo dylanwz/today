@@ -19,6 +19,7 @@ export interface Trackable {
 export interface RecordGroup {
   record_group_id: string;
   trackable_id: string;
+  parent_record_group_id: string | null;
   name: string;
   sort_order: number | null;
 }
@@ -59,6 +60,7 @@ export interface EntryFlag {
 export interface EntryRowInput {
   row_id: string;
   record_group_id: string;
+  parent_row_id?: string | null;
   position: number;
 }
 
@@ -117,10 +119,10 @@ export async function getTrackableSchema(trackableId: string) {
 
   const [recordGroupsRes, propertiesRes, tagsRes] = await Promise.all([
     pool.query<RecordGroup>(
-      `SELECT record_group_id, trackable_id, name, sort_order
+      `SELECT record_group_id, trackable_id, parent_record_group_id, name, sort_order
        FROM record_groups
        WHERE trackable_id = $1
-       ORDER BY sort_order ASC NULLS LAST, name ASC`,
+       ORDER BY parent_record_group_id NULLS FIRST, sort_order ASC NULLS LAST, name ASC`,
       [trackableId]
     ),
     pool.query<Property>(
@@ -166,10 +168,10 @@ export async function getLatestEntryForTrackable(trackableId: string) {
 
   const [rowsRes, valuesRes, flagsRes] = await Promise.all([
     pool.query(
-      `SELECT row_id, entry_id, record_group_id, position
+      `SELECT row_id, entry_id, record_group_id, parent_row_id, position
        FROM entry_rows
        WHERE entry_id = $1
-       ORDER BY record_group_id ASC, position ASC`,
+       ORDER BY parent_row_id NULLS FIRST, record_group_id ASC, position ASC`,
       [entry.entry_id]
     ),
     pool.query(
@@ -205,6 +207,18 @@ export async function createEntryAtomic(input: CreateEntryInput) {
     return { ok: false as const, reason: 'TRACKABLE_NOT_FOUND' as const };
   }
 
+  const allRows = input.rows ?? [];
+  const parentRows = allRows.filter((r) => !r.parent_row_id);
+  const childRows = allRows.filter((r) => Boolean(r.parent_row_id));
+  const parentRowIds = new Set(parentRows.map((r) => r.row_id));
+
+  // Enforce max 2 levels: every child row must reference a top-level parent row in this entry
+  for (const child of childRows) {
+    if (!child.parent_row_id || !parentRowIds.has(child.parent_row_id)) {
+      return { ok: false as const, reason: 'INVALID_ROW_NESTING' as const };
+    }
+  }
+
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -221,11 +235,17 @@ export async function createEntryAtomic(input: CreateEntryInput) {
       ]
     );
 
-    for (const row of input.rows ?? []) {
+    for (const row of [...parentRows, ...childRows]) {
       await client.query(
-        `INSERT INTO entry_rows (row_id, entry_id, record_group_id, position)
-         VALUES ($1, $2, $3, $4)`,
-        [row.row_id, input.entry_id, row.record_group_id, row.position]
+        `INSERT INTO entry_rows (row_id, entry_id, record_group_id, parent_row_id, position)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [
+          row.row_id,
+          input.entry_id,
+          row.record_group_id,
+          row.parent_row_id ?? null,
+          row.position,
+        ]
       );
     }
 
@@ -288,9 +308,9 @@ export async function getTodayData(dateStr: string) {
        ORDER BY sort_order ASC NULLS LAST, name ASC`
     ),
     pool.query<RecordGroup>(
-      `SELECT record_group_id, trackable_id, name, sort_order
+      `SELECT record_group_id, trackable_id, parent_record_group_id, name, sort_order
        FROM record_groups
-       ORDER BY sort_order ASC NULLS LAST, name ASC`
+       ORDER BY parent_record_group_id NULLS FIRST, sort_order ASC NULLS LAST, name ASC`
     ),
     pool.query<Property>(
       `SELECT property_id, trackable_id, record_group_id, key, label, data_type, unit, sort_order
@@ -332,6 +352,7 @@ export async function getTodayData(dateStr: string) {
       row_id: string;
       entry_id: string;
       record_group_id: string;
+      parent_row_id: string | null;
       position: number;
     }>
   >();
@@ -352,10 +373,10 @@ export async function getTodayData(dateStr: string) {
   if (entryIds.length > 0) {
     const [rowsRes, valsRes, entryFlagsRes] = await Promise.all([
       pool.query(
-        `SELECT row_id, entry_id, record_group_id, position
+        `SELECT row_id, entry_id, record_group_id, parent_row_id, position
          FROM entry_rows
          WHERE entry_id = ANY($1::uuid[])
-         ORDER BY record_group_id ASC, position ASC`,
+         ORDER BY parent_row_id NULLS FIRST, record_group_id ASC, position ASC`,
         [entryIds]
       ),
       pool.query(
@@ -496,10 +517,10 @@ export async function getEntryById(entryId: string) {
 
   const [rowsRes, valuesRes, flagsRes] = await Promise.all([
     pool.query(
-      `SELECT row_id, entry_id, record_group_id, position
+      `SELECT row_id, entry_id, record_group_id, parent_row_id, position
        FROM entry_rows
        WHERE entry_id = $1
-       ORDER BY record_group_id ASC, position ASC`,
+       ORDER BY parent_row_id NULLS FIRST, record_group_id ASC, position ASC`,
       [entryId]
     ),
     pool.query(

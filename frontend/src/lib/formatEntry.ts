@@ -19,6 +19,32 @@ function formatSingleValue(
   return '';
 }
 
+function formatRowValues(
+  rowId: string,
+  entryValues: TodayEntry['values'],
+  propMap: Map<string, Property>
+): string[] {
+  return entryValues
+    .filter((v) => v.row_id === rowId)
+    .sort((a, b) => {
+      const sa = propMap.get(a.property_id)?.sort_order ?? Number.MAX_SAFE_INTEGER;
+      const sb = propMap.get(b.property_id)?.sort_order ?? Number.MAX_SAFE_INTEGER;
+      return sa - sb;
+    })
+    .map((v) => {
+      const prop = propMap.get(v.property_id);
+      if (prop?.data_type === 'text' && v.text_val) {
+        return v.text_val;
+      }
+      if (prop?.data_type === 'number' && v.num_val !== null && v.num_val !== undefined) {
+        const unit = prop.unit ? `${prop.unit}` : '';
+        return `${Number(v.num_val)}${unit} ${prop.label.toLowerCase()}`;
+      }
+      return formatSingleValue(prop, v);
+    })
+    .filter(Boolean);
+}
+
 function formatRecordGroupName(name: string) {
   return name.replace(/_/g, ' ');
 }
@@ -32,7 +58,7 @@ export function formatEntrySummary(
   const rgMap = new Map(allRecordGroups.map((rg) => [rg.record_group_id, rg]));
   const lines: string[] = [];
 
-  // Top-level property values (row_id is null)
+  // 1. Top-level property values (row_id is null)
   const topVals = entry.values
     .filter((v) => !v.row_id)
     .sort((a, b) => {
@@ -48,15 +74,23 @@ export function formatEntrySummary(
     if (parts.length > 0) lines.push(parts.join(' · '));
   }
 
-  // Grouped rows organized by record_group_id then position
-  const rowsByGroup = new Map<string, TodayEntry['rows']>();
+  // 2. Partition rows into level-1 rows and level-2 child rows
+  const topRowsByGroup = new Map<string, TodayEntry['rows']>();
+  const childrenByParent = new Map<string, TodayEntry['rows']>();
+
   for (const row of entry.rows ?? []) {
-    const list = rowsByGroup.get(row.record_group_id) ?? [];
-    list.push(row);
-    rowsByGroup.set(row.record_group_id, list);
+    if (row.parent_row_id) {
+      const list = childrenByParent.get(row.parent_row_id) ?? [];
+      list.push(row);
+      childrenByParent.set(row.parent_row_id, list);
+    } else {
+      const list = topRowsByGroup.get(row.record_group_id) ?? [];
+      list.push(row);
+      topRowsByGroup.set(row.record_group_id, list);
+    }
   }
 
-  const orderedGroupIds = Array.from(rowsByGroup.keys()).sort((a, b) => {
+  const orderedGroupIds = Array.from(topRowsByGroup.keys()).sort((a, b) => {
     const sa = rgMap.get(a)?.sort_order ?? Number.MAX_SAFE_INTEGER;
     const sb = rgMap.get(b)?.sort_order ?? Number.MAX_SAFE_INTEGER;
     return sa - sb;
@@ -66,34 +100,32 @@ export function formatEntrySummary(
 
   for (const rgId of orderedGroupIds) {
     const rg = rgMap.get(rgId);
-    const orderedRows = [...(rowsByGroup.get(rgId) ?? [])].sort((a, b) => a.position - b.position);
+    const orderedRows = [...(topRowsByGroup.get(rgId) ?? [])].sort(
+      (a, b) => a.position - b.position
+    );
 
     orderedRows.forEach((row, idx) => {
-      const rowVals = entry.values
-        .filter((v) => v.row_id === row.row_id)
-        .sort((a, b) => {
-          const sa = propMap.get(a.property_id)?.sort_order ?? Number.MAX_SAFE_INTEGER;
-          const sb = propMap.get(b.property_id)?.sort_order ?? Number.MAX_SAFE_INTEGER;
-          return sa - sb;
-        });
+      const prefix =
+        multipleGroups && rg ? `${formatRecordGroupName(rg.name)} #${idx + 1}` : `#${idx + 1}`;
+      const parentParts = formatRowValues(row.row_id, entry.values, propMap);
 
-      const parts = rowVals
-        .map((v) => {
-          const prop = propMap.get(v.property_id);
-          if (prop?.data_type === 'text' && v.text_val) {
-            return v.text_val;
-          }
-          if (prop?.data_type === 'number' && v.num_val !== null && v.num_val !== undefined) {
-            const unit = prop.unit ? `${prop.unit}` : '';
-            return `${Number(v.num_val)}${unit} ${prop.label.toLowerCase()}`;
-          }
-          return formatSingleValue(prop, v);
-        })
+      const childRows = [...(childrenByParent.get(row.row_id) ?? [])].sort((a, b) => {
+        const ga = rgMap.get(a.record_group_id)?.sort_order ?? Number.MAX_SAFE_INTEGER;
+        const gb = rgMap.get(b.record_group_id)?.sort_order ?? Number.MAX_SAFE_INTEGER;
+        if (ga !== gb) return ga - gb;
+        return a.position - b.position;
+      });
+
+      const childSummaries = childRows
+        .map((child) => formatRowValues(child.row_id, entry.values, propMap).join(' · '))
         .filter(Boolean);
 
-      if (parts.length > 0) {
-        const prefix = multipleGroups && rg ? `${formatRecordGroupName(rg.name)} #${idx + 1}` : `#${idx + 1}`;
-        lines.push(`${prefix}: ${parts.join(' · ')}`);
+      if (parentParts.length > 0 && childSummaries.length > 0) {
+        lines.push(`${prefix} (${parentParts.join(' · ')}): ${childSummaries.join(' → ')}`);
+      } else if (childSummaries.length > 0) {
+        lines.push(`${prefix}: ${childSummaries.join(' → ')}`);
+      } else if (parentParts.length > 0) {
+        lines.push(`${prefix}: ${parentParts.join(' · ')}`);
       }
     });
   }
