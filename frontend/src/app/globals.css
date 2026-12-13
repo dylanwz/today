@@ -1,26 +1,159 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+/*
+ * ============================================================================
+ * COLOR PALETTE & ROLE GUIDE
+ * ============================================================================
+ *
+ * 1. Pearl Aqua — PRIMARY / INK & COOL NEUTRALS
+ *    Anchors the entire UI: deep shades act as the main ink and dark controls,
+ *    mid shades act as muted text/icons, and light shades form soft surfaces.
+ *
+ * 2. Floral White — PRIMARY WARM ACCENT (BRIGHT GOLD / CREAM)
+ *    High-energy warm accent for brand mark, progress fill, active indicators,
+ *    warm pastel quick-log cards, and alert/delete hover states.
+ *
+ * 3. Powder Blue — SECONDARY COOL ACCENT & METADATA
+ *    Cool pastel card surfaces, tag badges, unselected flag chips, links,
+ *    group breadcrumbs, and monospace entry value summaries.
+ *
+ * 4. Jasmine — WARM SURFACE & FLAG TINTS
+ *    Soft warm cards, date-picker button badge, and entry/day flag pills.
+ *
+ * 5. Royal Gold — EMPHASIS ACCENT TEXT & ACTIVE FLAG CONTROLS
+ *    Legible warm gold typography (weekday header, completion %), card icons,
+ *    and active flag borders/toggles.
+ *
+ * Base Surfaces:
+ *    - Page Canvas (`--color-background`): #f5fafa (lightened pearl-aqua tint)
+ *    - Elevated Cards / Modals / Nav Pill: #ffffff (pure white)
+ * ============================================================================
+ */
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
+  /* --------------------------------------------------------------------------
+   * Floral White — Primary Warm Accent & Cream Card Tint
+   * - 100:      Quick-log cream pastel card, error banner bg, delete hover bg
+   * - 300:      Error banner border
+   * - 400:      Selected day indicator dot in the 7-day strip
+   * - 500:      Brand checkmark badge, daily progress bar fill, active tag chip
+   * - 800/900:  High-contrast text on cream/error banners & delete hover states
+   * -------------------------------------------------------------------------- */
+  --color-floral-white-50: #fff9e5;
+  --color-floral-white-100: #fff3cc;
+  --color-floral-white-200: #ffe799;
+  --color-floral-white-300: #ffdb66;
+  --color-floral-white-400: #ffcf33;
+  --color-floral-white-500: #ffc300;
+  --color-floral-white-600: #cc9c00;
+  --color-floral-white-700: #997500;
+  --color-floral-white-800: #664e00;
+  --color-floral-white-900: #332700;
+  --color-floral-white-950: #241b00;
+
+  /* --------------------------------------------------------------------------
+   * Jasmine — Warm Pastel Surfaces & Flag Pills
+   * - 100:      Top-right date picker circle, day/entry flag pills, selected flag
+   *             chip bg, alternate quick-log card
+   * - 200:      Sunny yellow quick-log card, date picker hover bg
+   * - 300:      Flag toggle border
+   * - 800/900:  Dark readable text/icons on jasmine pills & date picker badge
+   * -------------------------------------------------------------------------- */
+  --color-jasmine-50: #fef8e7;
+  --color-jasmine-100: #fcf2cf;
+  --color-jasmine-200: #fae49e;
+  --color-jasmine-300: #f7d76e;
+  --color-jasmine-400: #f5ca3d;
+  --color-jasmine-500: #f2bd0d;
+  --color-jasmine-600: #c2970a;
+  --color-jasmine-700: #917108;
+  --color-jasmine-800: #614b05;
+  --color-jasmine-900: #302603;
+  --color-jasmine-950: #221a02;
+
+  /* --------------------------------------------------------------------------
+   * Powder Blue — Secondary Cool Accent, Tags & Value Readouts
+   * - 50:       Tag pills (#tag), unselected flag chips, entry summary panels,
+   *             subtle button hover states
+   * - 100/200:  Cool blue quick-log pastel cards, subtle chip borders
+   * - 500:      Geometric icon dot inside blue quick-log card
+   * - 600/700:  Secondary links ("See all"), group breadcrumb headers, tag text
+   * - 800/900:  Monospace logged property value text
+   * -------------------------------------------------------------------------- */
+  --color-powder-blue-50: #eef3f7;
+  --color-powder-blue-100: #dce6ef;
+  --color-powder-blue-200: #b9cedf;
+  --color-powder-blue-300: #96b5cf;
+  --color-powder-blue-400: #739dbf;
+  --color-powder-blue-500: #5084af;
+  --color-powder-blue-600: #406a8c;
+  --color-powder-blue-700: #304f69;
+  --color-powder-blue-800: #203546;
+  --color-powder-blue-900: #101a23;
+  --color-powder-blue-950: #0b1318;
+
+  /* --------------------------------------------------------------------------
+   * Pearl Aqua — Primary Brand Ink, Controls & Soft Aqua Surfaces
+   * - 50:       Inner form row surfaces, subtle pill buttons (close, delete,
+   *             timestamps, note boxes)
+   * - 100:      Progress bar track, card/modal/nav borders, subtle hover fills
+   * - 200:      Mint pastel quick-log card, input borders, focus rings,
+   *             selected day weekday label, modal drag handle
+   * - 400:      Unselected day status dots, input placeholder tint
+   * - 500:      Active input focus border, default modal accent dot
+   * - 600:      Completed card checkmark icon, checkbox accent, mint card dot
+   * - 700/800:  Secondary/muted body copy, subtitles, field labels, inactive nav
+   * - 900/950:  PRIMARY INK — headings, active day pill, active bottom nav pill,
+   *             "+" quick-log buttons, primary submit buttons, filled progress
+   *             dots, modal backdrop overlay
+   * -------------------------------------------------------------------------- */
+  --color-pearl-aqua-50: #edf7f7;
+  --color-pearl-aqua-100: #dcefef;
+  --color-pearl-aqua-200: #b8e0df;
+  --color-pearl-aqua-300: #95d0ce;
+  --color-pearl-aqua-400: #71c1be;
+  --color-pearl-aqua-500: #4eb1ae;
+  --color-pearl-aqua-600: #3e8e8b;
+  --color-pearl-aqua-700: #2f6a68;
+  --color-pearl-aqua-800: #1f4746;
+  --color-pearl-aqua-900: #102323;
+  --color-pearl-aqua-950: #0b1918;
+
+  /* --------------------------------------------------------------------------
+   * Royal Gold — Warm Emphasis Text & Active Flag Accents
+   * - 400:      Selected flag chip border, "all day" flag toggle fill
+   * - 500:      Geometric icon shape on cream card, "all day" toggle border
+   * - 600:      Hero weekday label (e.g. "SATURDAY"), daily completion % text
+   * - 700:      Directory "Available Flags" section heading
+   * - 950:      High-contrast label on active "all day" flag pill
+   * -------------------------------------------------------------------------- */
+  --color-royal-gold-50: #fef8e7;
+  --color-royal-gold-100: #fcf2cf;
+  --color-royal-gold-200: #fae49e;
+  --color-royal-gold-300: #f7d76e;
+  --color-royal-gold-400: #f5ca3d;
+  --color-royal-gold-500: #f2bd0d;
+  --color-royal-gold-600: #c2970a;
+  --color-royal-gold-700: #917108;
+  --color-royal-gold-800: #614b05;
+  --color-royal-gold-900: #302603;
+  --color-royal-gold-950: #221a02;
+
+  /* --------------------------------------------------------------------------
+   * Semantic Surfaces & Typography
+   * - background: Lightened pearl-aqua page canvas (#f5fafa)
+   * - foreground: Default body text ink (pearl-aqua-900)
+   * -------------------------------------------------------------------------- */
+  --color-background: #f5fafa;
+  --color-foreground: var(--color-pearl-aqua-900);
+  --font-sans: var(--font-plus-jakarta);
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
+html,
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: #f5fafa;
+  color: #102323;
+  font-family: var(--font-plus-jakarta), -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }

@@ -1,24 +1,22 @@
 {
   "name": "backend",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "private": true,
+  "type": "module",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "tsx watch src/server.ts",
+    "db:migrate": "tsx src/db.ts migrate",
+    "db:seed": "tsx src/db.ts seed"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "commonjs",
   "dependencies": {
-    "dotenv": "^18.0.10",
-    "fastify": "^5.12.8",
-    "pg": "^8.23.1"
+    "@fastify/cors": "^11.4.3",
+    "dotenv": "^16.4.7",
+    "fastify": "^5.0.0",
+    "pg": "^8.13.1"
   },
   "devDependencies": {
-    "@types/node": "^26.6.12",
-    "@types/pg": "^8.23.1",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.11.10",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.0"
   }
 }
