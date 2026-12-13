@@ -71,7 +71,7 @@ export function HomeWorkspace({
   }, [trackables, onlyUnlogged, loggedSet, search, groupMap, tagNamesByTrackable]);
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-1 flex-col gap-4">
       {/* Search Bar */}
       <div className="relative flex items-center">
         <svg
@@ -175,6 +175,7 @@ export function HomeWorkspace({
         <QuickAccessView
           date={date}
           trackables={visibleTrackables}
+          allTrackables={trackables}
           groups={groups}
           flags={flags}
           loggedTodayIds={loggedTodayIds}
@@ -185,6 +186,7 @@ export function HomeWorkspace({
           date={date}
           groups={groups}
           trackables={visibleTrackables}
+          allTrackables={trackables}
           flags={flags}
           loggedTodayIds={loggedTodayIds}
         />

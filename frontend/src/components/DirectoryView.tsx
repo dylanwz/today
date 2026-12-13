@@ -78,6 +78,8 @@ export function DirectoryView({
                         trackable={t}
                         date={date}
                         availableFlags={flags}
+                        groupLabel={getGroupPath(group, groupMap)}
+                        groupTrackables={groupTrackables}
                         accentBgClass={theme.bg}
                         fallbackEmoji={theme.defaultEmoji}
                         className="rounded-full bg-pearl-aqua-900 px-3 py-1 text-xs font-bold text-white transition hover:bg-pearl-aqua-800"

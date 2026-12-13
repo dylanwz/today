@@ -10,6 +10,7 @@ interface Props {
   date: string;
   groups: Group[];
   trackables: Trackable[];
+  allTrackables?: Trackable[];
   flags: Flag[];
   loggedTodayIds: string[];
 }
@@ -18,6 +19,7 @@ export function GroupsTreeView({
   date,
   groups,
   trackables,
+  allTrackables,
   flags,
   loggedTodayIds,
 }: Props) {
@@ -29,6 +31,17 @@ export function GroupsTreeView({
   );
 
   const loggedSet = useMemo(() => new Set(loggedTodayIds), [loggedTodayIds]);
+
+  const siblingsByGroup = useMemo(() => {
+    const source = allTrackables ?? trackables;
+    const map = new Map<string, Trackable[]>();
+    for (const t of source) {
+      const list = map.get(t.group_id) ?? [];
+      list.push(t);
+      map.set(t.group_id, list);
+    }
+    return map;
+  }, [allTrackables, trackables]);
 
   const sections = useMemo(() => {
     return groups
@@ -56,7 +69,7 @@ export function GroupsTreeView({
   }
 
   return (
-    <div className="max-h-[430px] space-y-3 overflow-y-auto rounded-[28px] bg-pearl-aqua-300/90 p-3.5 shadow-[0_6px_24px_rgba(16,35,35,0.06)]">
+    <div className="h-[clamp(340px,54dvh,540px)] space-y-3 overflow-y-auto rounded-[28px] bg-pearl-aqua-300/90 p-3.5 shadow-[0_6px_24px_rgba(16,35,35,0.06)]">
       {sections.map((section, sectionIdx) => {
         const isCollapsed = Boolean(collapsed[section.group.group_id]);
 
@@ -131,6 +144,9 @@ export function GroupsTreeView({
                         trackable={trackable}
                         date={date}
                         availableFlags={flags}
+                        groupLabel={section.path}
+                        groupTrackables={siblingsByGroup.get(section.group.group_id)}
+                        loggedTodayIds={loggedTodayIds}
                         accentBgClass={theme.bg}
                         fallbackEmoji={theme.defaultEmoji}
                         className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-full bg-white/75 py-1.5 pr-1.5 pl-3 text-left transition hover:bg-white active:scale-[0.99]"

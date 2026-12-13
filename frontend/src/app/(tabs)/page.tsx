@@ -15,7 +15,7 @@ async function TodayTabContent({ searchParams }: { searchParams: Promise<RawSear
   const loggedTodayIds = Array.from(new Set((data?.entries ?? []).map((e) => e.trackable_id)));
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-1 flex-col gap-5">
       <DateHero weekday={hero.weekday} dateLabel={hero.dateLabel || date} />
 
       {error && (

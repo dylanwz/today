@@ -21,6 +21,7 @@ const QUICK_ACCESS_BG = [
 interface Props {
   date: string;
   trackables: Trackable[];
+  allTrackables?: Trackable[];
   groups: Group[];
   flags: Flag[];
   loggedTodayIds: string[];
@@ -30,6 +31,7 @@ interface Props {
 export function QuickAccessView({
   date,
   trackables,
+  allTrackables,
   groups,
   flags,
   loggedTodayIds,
@@ -42,6 +44,17 @@ export function QuickAccessView({
     () => new Map(groups.map((g) => [g.group_id, g])),
     [groups]
   );
+
+  const siblingsByGroup = useMemo(() => {
+    const source = allTrackables ?? trackables;
+    const map = new Map<string, Trackable[]>();
+    for (const t of source) {
+      const list = map.get(t.group_id) ?? [];
+      list.push(t);
+      map.set(t.group_id, list);
+    }
+    return map;
+  }, [allTrackables, trackables]);
 
   // Auto-guess priority:
   // 1. Unlogged today first (most likely to be completed next)
@@ -112,7 +125,7 @@ export function QuickAccessView({
   }
 
   return (
-    <div className="space-y-3">
+    <div className="flex flex-1 flex-col justify-between gap-4 pt-1">
       {/* Sideways paginated scroll-snap track */}
       <div
         ref={scrollerRef}
@@ -138,9 +151,12 @@ export function QuickAccessView({
                   trackable={trackable}
                   date={date}
                   availableFlags={flags}
+                  groupLabel={groupPath || undefined}
+                  groupTrackables={siblingsByGroup.get(trackable.group_id)}
+                  loggedTodayIds={loggedTodayIds}
                   accentBgClass={bgClass}
                   fallbackEmoji={fallbackEmoji}
-                  className={`group flex min-h-[118px] w-full cursor-pointer flex-col justify-between rounded-[24px] p-3.5 text-left transition duration-150 hover:brightness-[0.98] active:scale-[0.98] ${bgClass}`}
+                  className={`group flex min-h-[clamp(116px,16dvh,144px)] w-full cursor-pointer flex-col justify-between rounded-[26px] p-4 text-left transition duration-150 hover:brightness-[0.98] active:scale-[0.98] ${bgClass}`}
                 >
                   {/* Top layer: emoji + group */}
                   <div className="flex w-full items-center justify-between gap-2">
@@ -158,8 +174,8 @@ export function QuickAccessView({
                     ) : null}
                   </div>
 
-                  {/* Bottom layer: trackable name */}
-                  <h4 className="mt-3 line-clamp-2 w-full text-[15px] font-extrabold leading-snug tracking-tight text-pearl-aqua-900">
+                  {/* Bottom layer: trackable name (top-aligned across rows) */}
+                  <h4 className="mt-3 line-clamp-2 min-h-[2.6em] w-full text-[15px] font-extrabold leading-snug tracking-tight text-pearl-aqua-900">
                     {trackable.name}
                   </h4>
                 </TrackableModalTrigger>
@@ -171,18 +187,18 @@ export function QuickAccessView({
 
       {/* Pagination dots & arrows when multiple pages exist */}
       {pages.length > 1 && (
-        <div className="flex items-center justify-center gap-3 pt-1">
+        <div className="flex items-center justify-center gap-3 pb-1">
           <button
             type="button"
             disabled={activePage === 0}
             onClick={() => scrollToPage(activePage - 1)}
             aria-label="Previous page"
-            className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-xs font-bold text-pearl-aqua-900 shadow-xs transition hover:bg-pearl-aqua-100 disabled:opacity-35"
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-pearl-aqua-100 bg-white text-sm font-bold text-pearl-aqua-900 shadow-xs transition hover:bg-pearl-aqua-100 disabled:opacity-40"
           >
             ‹
           </button>
 
-          <div className="flex items-center gap-1.5" role="tablist" aria-label="Quick Access pages">
+          <div className="flex items-center gap-2" role="tablist" aria-label="Quick Access pages">
             {pages.map((_, idx) => (
               <button
                 key={idx}
@@ -193,7 +209,7 @@ export function QuickAccessView({
                 onClick={() => scrollToPage(idx)}
                 className={`h-2 rounded-full transition-all ${
                   idx === activePage
-                    ? 'w-5 bg-pearl-aqua-900'
+                    ? 'w-6 bg-pearl-aqua-900'
                     : 'w-2 bg-pearl-aqua-300 hover:bg-pearl-aqua-500'
                 }`}
               />
@@ -205,7 +221,7 @@ export function QuickAccessView({
             disabled={activePage === pages.length - 1}
             onClick={() => scrollToPage(activePage + 1)}
             aria-label="Next page"
-            className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-xs font-bold text-pearl-aqua-900 shadow-xs transition hover:bg-pearl-aqua-100 disabled:opacity-35"
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-pearl-aqua-100 bg-white text-sm font-bold text-pearl-aqua-900 shadow-xs transition hover:bg-pearl-aqua-100 disabled:opacity-40"
           >
             ›
           </button>

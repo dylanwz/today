@@ -116,19 +116,62 @@ CREATE INDEX IF NOT EXISTS idx_flag_assignments_target_date
   WHERE target_date IS NOT NULL;
 `;
 
+function seedUuid(groupHex: string, index: number): string {
+  const tail = index.toString(16).padStart(12, '0');
+  return `${groupHex}-${groupHex.slice(0, 4)}-4${groupHex.slice(0, 3)}-8${groupHex.slice(0, 3)}-${tail}`;
+}
+
+const GROUPS = {
+  gym: '11111111-1111-4111-8111-111111111101',
+  nutrition: '11111111-1111-4111-8111-111111111102',
+  push: '11111111-1111-4111-8111-111111111103',
+  cardio: '11111111-1111-4111-8111-111111111104',
+  pull: '11111111-1111-4111-8111-111111111105',
+} as const;
+
+const TAGS = {
+  chest: '55555555-5555-4555-8555-555555555501',
+  push: '55555555-5555-4555-8555-555555555502',
+  cardio: '55555555-5555-4555-8555-555555555503',
+  pull: '55555555-5555-4555-8555-555555555504',
+  shoulders: '55555555-5555-4555-8555-555555555505',
+  triceps: '55555555-5555-4555-8555-555555555506',
+  back: '55555555-5555-4555-8555-555555555507',
+  biceps: '55555555-5555-4555-8555-555555555508',
+} as const;
+
+type TagName = keyof typeof TAGS;
+
+interface LiftSeedDef {
+  idIndex: number;
+  groupId: string;
+  name: string;
+  emoji: string;
+  sortOrder: number;
+  tags: TagName[];
+}
+
+// Collapsed Push (A+B) & Pull (A+B); each uses 2-level set -> drop -> (weight, reps)
+const LIFT_TRACKABLES: LiftSeedDef[] = [
+  // Push
+  { idIndex: 1, groupId: GROUPS.push, name: 'Incline Press', emoji: '🏋️', sortOrder: 0, tags: ['push', 'chest'] },
+  { idIndex: 2, groupId: GROUPS.push, name: 'Pec Deck Flye', emoji: '💪', sortOrder: 1, tags: ['push', 'chest'] },
+  { idIndex: 3, groupId: GROUPS.push, name: 'Dips', emoji: '🔥', sortOrder: 2, tags: ['push', 'chest', 'triceps'] },
+  { idIndex: 4, groupId: GROUPS.push, name: 'Cable Lat Raise', emoji: '⚡', sortOrder: 3, tags: ['push', 'shoulders'] },
+  { idIndex: 5, groupId: GROUPS.push, name: 'Tricep Pushdown', emoji: '💪', sortOrder: 4, tags: ['push', 'triceps'] },
+  { idIndex: 6, groupId: GROUPS.push, name: 'Overhead Tricep Extension', emoji: '💪', sortOrder: 5, tags: ['push', 'triceps'] },
+
+  // Pull
+  { idIndex: 7, groupId: GROUPS.pull, name: 'Lat Pulldown / Pull-Up', emoji: '🏋️', sortOrder: 0, tags: ['pull', 'back'] },
+  { idIndex: 8, groupId: GROUPS.pull, name: 'Elbows-Flared Row', emoji: '💪', sortOrder: 1, tags: ['pull', 'back'] },
+  { idIndex: 9, groupId: GROUPS.pull, name: 'Close Grip Row', emoji: '💪', sortOrder: 2, tags: ['pull', 'back'] },
+  { idIndex: 10, groupId: GROUPS.pull, name: 'Lat Prayer', emoji: '🔥', sortOrder: 3, tags: ['pull', 'back'] },
+  { idIndex: 11, groupId: GROUPS.pull, name: 'Rear Delt', emoji: '⚡', sortOrder: 4, tags: ['pull', 'shoulders'] },
+  { idIndex: 12, groupId: GROUPS.pull, name: 'Bicep Curl', emoji: '💪', sortOrder: 5, tags: ['pull', 'biceps'] },
+  { idIndex: 13, groupId: GROUPS.pull, name: 'Hammer Curl', emoji: '💪', sortOrder: 6, tags: ['pull', 'biceps'] },
+];
+
 const SEED = {
-  gymGroupId: '11111111-1111-4111-8111-111111111101',
-  pushGroupId: '11111111-1111-4111-8111-111111111103',
-  nutritionGroupId: '11111111-1111-4111-8111-111111111102',
-  cardioGroupId: '11111111-1111-4111-8111-111111111104',
-
-  // Lift trackable: record_group "set" -> child record_group "drop" -> weight (kg), reps (reps)
-  liftTrackableId: '22222222-2222-4222-8222-222222222201',
-  setRecordGroupId: '33333333-3333-4333-8333-333333333301',
-  dropRecordGroupId: '33333333-3333-4333-8333-333333333302',
-  weightPropertyId: '33333333-3333-4333-8333-333333333303',
-  repsPropertyId: '33333333-3333-4333-8333-333333333304',
-
   // Meal trackable: record_group "food_item" -> name (text), protein/carbs/fat (number, g)
   mealTrackableId: '22222222-2222-4222-8222-222222222202',
   foodItemRecordGroupId: '44444444-4444-4444-8444-444444444401',
@@ -144,14 +187,10 @@ const SEED = {
   distancePropertyId: '77777777-7777-4777-8777-777777777703',
   pacePropertyId: '77777777-7777-4777-8777-777777777704',
 
-  // Tags
-  chestTagId: '55555555-5555-4555-8555-555555555501',
-  pushTagId: '55555555-5555-4555-8555-555555555502',
-  cardioTagId: '55555555-5555-4555-8555-555555555503',
-
   // Flags
   badSleepFlagId: '66666666-6666-4666-8666-666666666601',
   hadCoffeeFlagId: '66666666-6666-4666-8666-666666666602',
+  newPrFlagId: '66666666-6666-4666-8666-666666666603',
 };
 
 export async function runMigrations() {
@@ -163,68 +202,97 @@ export async function runSeed() {
   try {
     await client.query('BEGIN');
 
+    // Groups
     await client.query(
       `INSERT INTO groups (group_id, parent_id, name, sort_order)
        VALUES
          ($1, NULL, 'Gym', 0),
          ($2, $1, 'Push', 0),
-         ($3, NULL, 'Nutrition', 1),
-         ($4, NULL, 'Cardio', 2)
+         ($3, $1, 'Pull', 1),
+         ($4, NULL, 'Nutrition', 1),
+         ($5, NULL, 'Cardio', 2)
        ON CONFLICT (group_id) DO NOTHING`,
-      [SEED.gymGroupId, SEED.pushGroupId, SEED.nutritionGroupId, SEED.cardioGroupId]
+      [GROUPS.gym, GROUPS.push, GROUPS.pull, GROUPS.nutrition, GROUPS.cardio]
     );
 
+    // Tags
+    for (const [name, tagId] of Object.entries(TAGS)) {
+      await client.query(
+        `INSERT INTO tags (tag_id, name) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+        [tagId, name]
+      );
+    }
+
+    // Lifting trackables (each has set -> drop -> weight, reps)
+    for (const lift of LIFT_TRACKABLES) {
+      const trackableId = seedUuid('22222222', 100 + lift.idIndex);
+      const setRgId = seedUuid('33333333', lift.idIndex * 10 + 1);
+      const dropRgId = seedUuid('33333333', lift.idIndex * 10 + 2);
+      const weightPropId = seedUuid('33333333', lift.idIndex * 10 + 3);
+      const repsPropId = seedUuid('33333333', lift.idIndex * 10 + 4);
+
+      await client.query(
+        `INSERT INTO trackables (trackable_id, group_id, name, emoji, pinned_meta, sort_order)
+         VALUES ($1, $2, $3, $4, 'kg', $5)
+         ON CONFLICT (trackable_id) DO NOTHING`,
+        [trackableId, lift.groupId, lift.name, lift.emoji, lift.sortOrder]
+      );
+
+      await client.query(
+        `INSERT INTO record_groups (record_group_id, trackable_id, parent_record_group_id, name, sort_order)
+         VALUES ($1, $2, NULL, 'set', 0)
+         ON CONFLICT DO NOTHING`,
+        [setRgId, trackableId]
+      );
+
+      await client.query(
+        `INSERT INTO record_groups (record_group_id, trackable_id, parent_record_group_id, name, sort_order)
+         VALUES ($1, $2, $3, 'drop', 0)
+         ON CONFLICT DO NOTHING`,
+        [dropRgId, trackableId, setRgId]
+      );
+
+      await client.query(
+        `INSERT INTO properties (property_id, trackable_id, record_group_id, key, label, data_type, unit, sort_order)
+         VALUES
+           ($1, $2, $3, 'weight', 'Weight', 'number', 'kg', 0),
+           ($4, $2, $3, 'reps', 'Reps', 'number', 'reps', 1)
+         ON CONFLICT DO NOTHING`,
+        [weightPropId, trackableId, dropRgId, repsPropId]
+      );
+
+      for (const tagName of lift.tags) {
+        await client.query(
+          `INSERT INTO tag_assignments (trackable_id, tag_id)
+           VALUES ($1, $2)
+           ON CONFLICT (trackable_id, tag_id) DO NOTHING`,
+          [trackableId, TAGS[tagName]]
+        );
+      }
+    }
+
+    // Nutrition (Meal) & Cardio (Running)
     await client.query(
       `INSERT INTO trackables (trackable_id, group_id, name, emoji, pinned_meta, sort_order)
        VALUES
-         ($1, $2, 'Dumbbell Incline Press', '🏋️', 'kg', 0),
-         ($3, $4, 'Meal', '🍽️', 'g', 0),
-         ($5, $6, 'Running', '🏃', 'km', 0)
+         ($1, $2, 'Meal', '🍽️', 'g', 0),
+         ($3, $4, 'Running', '🏃', 'km', 0)
        ON CONFLICT (trackable_id) DO NOTHING`,
-      [
-        SEED.liftTrackableId,
-        SEED.pushGroupId,
-        SEED.mealTrackableId,
-        SEED.nutritionGroupId,
-        SEED.runningTrackableId,
-        SEED.cardioGroupId,
-      ]
+      [SEED.mealTrackableId, GROUPS.nutrition, SEED.runningTrackableId, GROUPS.cardio]
     );
 
-    // Record groups (parent groups first, then nested child groups)
     await client.query(
       `INSERT INTO record_groups (record_group_id, trackable_id, parent_record_group_id, name, sort_order)
        VALUES
-         ($1, $2, NULL, 'set', 0),
-         ($3, $4, NULL, 'food_item', 0),
-         ($5, $6, NULL, 'split', 0)
+         ($1, $2, NULL, 'food_item', 0),
+         ($3, $4, NULL, 'split', 0)
        ON CONFLICT DO NOTHING`,
       [
-        SEED.setRecordGroupId,
-        SEED.liftTrackableId,
         SEED.foodItemRecordGroupId,
         SEED.mealTrackableId,
         SEED.splitRecordGroupId,
         SEED.runningTrackableId,
       ]
-    );
-
-    await client.query(
-      `INSERT INTO record_groups (record_group_id, trackable_id, parent_record_group_id, name, sort_order)
-       VALUES
-         ($1, $2, $3, 'drop', 0)
-       ON CONFLICT DO NOTHING`,
-      [SEED.dropRecordGroupId, SEED.liftTrackableId, SEED.setRecordGroupId]
-    );
-
-    // Lift properties (attached to nested "drop" group inside "set")
-    await client.query(
-      `INSERT INTO properties (property_id, trackable_id, record_group_id, key, label, data_type, unit, sort_order)
-       VALUES
-         ($1, $2, $3, 'weight', 'Weight', 'number', 'kg', 0),
-         ($4, $2, $3, 'reps', 'Reps', 'number', 'reps', 1)
-       ON CONFLICT DO NOTHING`,
-      [SEED.weightPropertyId, SEED.liftTrackableId, SEED.dropRecordGroupId, SEED.repsPropertyId]
     );
 
     // Meal properties
@@ -263,31 +331,11 @@ export async function runSeed() {
       ]
     );
 
-    // Example tags & assignments
-    await client.query(
-      `INSERT INTO tags (tag_id, name)
-       VALUES
-         ($1, 'chest'),
-         ($2, 'push'),
-         ($3, 'cardio')
-       ON CONFLICT DO NOTHING`,
-      [SEED.chestTagId, SEED.pushTagId, SEED.cardioTagId]
-    );
-
     await client.query(
       `INSERT INTO tag_assignments (trackable_id, tag_id)
-       VALUES
-         ($1, $2),
-         ($1, $3),
-         ($4, $5)
+       VALUES ($1, $2)
        ON CONFLICT (trackable_id, tag_id) DO NOTHING`,
-      [
-        SEED.liftTrackableId,
-        SEED.chestTagId,
-        SEED.pushTagId,
-        SEED.runningTrackableId,
-        SEED.cardioTagId,
-      ]
+      [SEED.runningTrackableId, TAGS.cardio]
     );
 
     // Example flags
@@ -295,9 +343,10 @@ export async function runSeed() {
       `INSERT INTO flags (flag_id, name)
        VALUES
          ($1, 'bad sleep'),
-         ($2, 'had coffee')
+         ($2, 'had coffee'),
+         ($3, 'new PR')
        ON CONFLICT DO NOTHING`,
-      [SEED.badSleepFlagId, SEED.hadCoffeeFlagId]
+      [SEED.badSleepFlagId, SEED.hadCoffeeFlagId, SEED.newPrFlagId]
     );
 
     await client.query('COMMIT');

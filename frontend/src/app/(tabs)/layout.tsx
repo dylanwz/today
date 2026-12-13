@@ -26,8 +26,8 @@ function BottomNavFallback() {
 
 export default function TabsLayout({ children }: { children: ReactNode }) {
   return (
-    <main className="min-h-screen bg-background text-pearl-aqua-900">
-      <div className="mx-auto w-full max-w-[440px] space-y-5 px-5 pt-6 pb-[calc(7rem+env(safe-area-inset-bottom))]">
+    <main className="flex min-h-[100dvh] flex-col bg-background text-pearl-aqua-900">
+      <div className="mx-auto flex w-full max-w-[440px] flex-1 flex-col gap-5 px-5 pt-[calc(1.5rem+env(safe-area-inset-top))] pb-[calc(6.5rem+env(safe-area-inset-bottom))]">
         {/* Persistent header stays mounted across all tab navigations */}
         <BrandHeader
           action={

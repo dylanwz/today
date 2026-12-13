@@ -9,6 +9,9 @@ interface Props {
   trackable: Trackable;
   date: string;
   availableFlags: Flag[];
+  groupLabel?: string;
+  groupTrackables?: Trackable[];
+  loggedTodayIds?: string[];
   accentBgClass: string;
   fallbackEmoji?: string;
   as?: 'button' | 'div';
@@ -21,6 +24,9 @@ export function TrackableModalTrigger({
   trackable,
   date,
   availableFlags,
+  groupLabel,
+  groupTrackables,
+  loggedTodayIds,
   accentBgClass,
   fallbackEmoji = '✨',
   as = 'button',
@@ -61,6 +67,9 @@ export function TrackableModalTrigger({
           trackable={trackable}
           date={date}
           availableFlags={availableFlags}
+          groupLabel={groupLabel}
+          groupTrackables={groupTrackables}
+          loggedTodayIds={loggedTodayIds}
           accentBgClass={accentBgClass}
           emoji={trackable.emoji ?? fallbackEmoji}
           onCancel={() => setOpen(false)}

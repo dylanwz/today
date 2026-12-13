@@ -21,7 +21,10 @@ export function DashboardSkeleton() {
 
       <div className="grid grid-cols-2 gap-3.5 pt-1">
         {[0, 1, 2, 3, 4, 5].map((i) => (
-          <div key={i} className="h-[118px] animate-pulse rounded-[24px] bg-white/85" />
+          <div
+            key={i}
+            className="h-[clamp(116px,16dvh,144px)] animate-pulse rounded-[26px] bg-white/85"
+          />
         ))}
       </div>
     </div>
