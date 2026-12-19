@@ -430,7 +430,7 @@ export function TrackableChatView({
             ))}
           </div>
         ) : filteredEntries.length === 0 ? (
-          <div className="mt-6 rounded-[24px] border border-dashed border-pearl-aqua-200 bg-white/70 p-8 text-center">
+          <div className="mt-6 rounded-3xl border border-dashed border-pearl-aqua-200 bg-white/70 p-8 text-center">
             <p className="text-sm font-extrabold text-pearl-aqua-900">
               {hasActiveFilter ? 'No matching entries' : `No entries in ${trackable.name} yet`}
             </p>
@@ -542,7 +542,7 @@ export function TrackableChatView({
       </div>
 
       {/* Bottom Discord-style Composer Bar */}
-      <div className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-1/2 z-40 w-[calc(100%-2rem)] max-w-[408px] -translate-x-1/2">
+      <div className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-1/2 z-40 w-[calc(100%-2rem)] max-w-102 -translate-x-1/2">
         {showFxMenu && (
           <div className="mb-2 rounded-2xl border border-pearl-aqua-100 bg-white p-3.5 text-xs shadow-[0_12px_32px_rgba(16,35,35,0.12)]">
             <div className="mb-2 flex items-center justify-between">
