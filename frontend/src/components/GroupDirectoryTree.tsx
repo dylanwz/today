@@ -150,7 +150,7 @@ export function GroupDirectoryTree({
         </span>
 
         {todayCount > 0 ? (
-          <span className="inline-flex min-w-[24px] shrink-0 items-center justify-center rounded-full bg-floral-white-500 px-2 py-0.5 text-[11px] font-extrabold tabular-nums text-pearl-aqua-950">
+          <span className="inline-flex min-w-6 shrink-0 items-center justify-center rounded-full bg-floral-white-500 px-2 py-0.5 text-[11px] font-extrabold tabular-nums text-pearl-aqua-950">
             {todayCount}
           </span>
         ) : totalCount > 0 ? (
@@ -207,7 +207,7 @@ export function GroupDirectoryTree({
       </div>
 
       {/* Nested Directory Card (all groups unfolded by default) */}
-      <div className="overflow-hidden rounded-[24px] border border-pearl-aqua-100/90 bg-white shadow-[0_4px_20px_rgba(16,35,35,0.04)]">
+      <div className="overflow-hidden rounded-3xl border border-pearl-aqua-100/90 bg-white shadow-[0_4px_20px_rgba(16,35,35,0.04)]">
         {tree.length === 0 ? (
           <div className="p-8 text-center">
             <p className="text-sm font-bold text-pearl-aqua-900">No trackables match</p>

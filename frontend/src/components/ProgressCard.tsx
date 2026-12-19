@@ -16,7 +16,7 @@ export function ProgressCard({
   dayFlags,
 }: Props) {
   return (
-    <section className="rounded-[24px] bg-white px-5 py-4 shadow-[0_6px_24px_rgba(16,35,35,0.05)]">
+    <section className="rounded-3xl bg-white px-5 py-4 shadow-[0_6px_24px_rgba(16,35,35,0.05)]">
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-[15px] font-extrabold text-pearl-aqua-900">

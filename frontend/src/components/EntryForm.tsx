@@ -677,7 +677,7 @@ export function EntryForm({
         ref={formRef}
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="flex h-[82vh] max-h-[680px] min-h-[460px] w-full max-w-[430px] flex-col overflow-hidden rounded-[30px] bg-white px-5 pt-3 pb-4 shadow-[0_24px_64px_rgba(16,35,35,0.22)]"
+        className="flex h-[82vh] max-h-170 min-h-115 w-full max-w-107.5 flex-col overflow-hidden rounded-[30px] bg-white px-5 pt-3 pb-4 shadow-[0_24px_64px_rgba(16,35,35,0.22)]"
       >
         {/* Top Grab Handle */}
         <div className="mx-auto mb-2.5 h-1.5 w-11 shrink-0 rounded-full bg-pearl-aqua-200/80" />

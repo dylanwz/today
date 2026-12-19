@@ -99,7 +99,7 @@ export function EmojiBar({
 
   return (
     <div
-      className={`flex w-[328px] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-[22px] border border-pearl-aqua-100 bg-white shadow-[0_18px_50px_rgba(16,35,35,0.16)] ${className}`}
+      className={`flex w-82 max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-[22px] border border-pearl-aqua-100 bg-white shadow-[0_18px_50px_rgba(16,35,35,0.16)] ${className}`}
     >
       {/* Top Notion-style Header Bar */}
       <div className="flex items-center justify-between border-b border-pearl-aqua-100/80 px-3 pt-2.5 pb-2">
@@ -196,7 +196,7 @@ export function EmojiBar({
       </div>
 
       {/* Scrollable Categorized Grid */}
-      <div ref={scrollRef} className="h-[244px] overflow-y-auto px-3 pb-2">
+      <div ref={scrollRef} className="h-61 overflow-y-auto px-3 pb-2">
         {showRecents && (
           <div
             ref={(el) => {
