@@ -65,7 +65,7 @@ export async function fetchTodayOnServer(
   }
 }
 
-export function deriveTodayMetrics(data: TodayData | null, selectedTagId: string | null = null) {
+export function deriveTodayMetrics(data: TodayData | null) {
   const groupMap = new Map((data?.groups ?? []).map((g) => [g.group_id, g]));
   const propertyMap = new Map((data?.properties ?? []).map((p) => [p.property_id, p]));
 
@@ -79,20 +79,7 @@ export function deriveTodayMetrics(data: TodayData | null, selectedTagId: string
     trackableTagsMap.set(ta.trackable_id, list);
   }
 
-  const entriesByTrackable = new Map<string, TodayData['entries']>();
-  for (const entry of data?.entries ?? []) {
-    const list = entriesByTrackable.get(entry.trackable_id) ?? [];
-    list.push(entry);
-    entriesByTrackable.set(entry.trackable_id, list);
-  }
-
   const allTrackables = data?.trackables ?? [];
-  const filteredTrackables = selectedTagId
-    ? allTrackables.filter((t) =>
-        (trackableTagsMap.get(t.trackable_id) ?? []).some((tag) => tag.tag_id === selectedTagId)
-      )
-    : allTrackables;
-
   const loggedTrackableIds = new Set((data?.entries ?? []).map((e) => e.trackable_id));
   const doneTrackablesCount = allTrackables.filter((t) =>
     loggedTrackableIds.has(t.trackable_id)
@@ -105,8 +92,6 @@ export function deriveTodayMetrics(data: TodayData | null, selectedTagId: string
     groupMap,
     propertyMap,
     trackableTagsMap,
-    entriesByTrackable,
-    filteredTrackables,
     doneTrackablesCount,
     totalTrackables,
     completionPct,

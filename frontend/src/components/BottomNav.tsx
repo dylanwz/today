@@ -2,11 +2,16 @@
 
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { buildRouteHref, TAB_LIST } from '../lib/routes';
+import { buildRouteHref, TAB_LIST, TABS } from '../lib/routes';
 
 export function BottomNav() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
+
+  // Inside a trackable chat on `/`, the Discord composer bar replaces the bottom nav
+  if (pathname === TABS.logs.href && searchParams.get('t')) {
+    return null;
+  }
 
   const date = searchParams.get('date') ?? undefined;
   const week = searchParams.get('week') ?? undefined;
@@ -28,7 +33,7 @@ export function BottomNav() {
               key={tab.href}
               href={buildRouteHref(tab.href, { date, week })}
               scroll={false}
-              className={`rounded-full py-2.5 text-center text-sm font-bold transition ${
+              className={`rounded-full py-2.5 text-center text-[13px] font-bold transition ${
                 isActive
                   ? 'bg-pearl-aqua-900 text-white shadow-xs'
                   : 'text-pearl-aqua-700/80 hover:text-pearl-aqua-900'

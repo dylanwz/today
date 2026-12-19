@@ -44,18 +44,3 @@ export function formatHeroDate(iso: string): { weekday: string; dateLabel: strin
     dateLabel: `${dt.getDate()} ${dt.toLocaleDateString('en-US', { month: 'long' })}`,
   };
 }
-
-export function formatDaysAgo(
-  lastLoggedIso: string | null | undefined,
-  referenceIso: string
-): string {
-  if (!lastLoggedIso) return 'Never';
-  const [ry, rm, rd] = referenceIso.split('-').map(Number);
-  const [ly, lm, ld] = lastLoggedIso.split('-').map(Number);
-  const refUtc = Date.UTC(ry, (rm ?? 1) - 1, rd ?? 1);
-  const lastUtc = Date.UTC(ly, (lm ?? 1) - 1, ld ?? 1);
-  const diffDays = Math.round((refUtc - lastUtc) / 86_400_000);
-  if (diffDays <= 0) return 'Today';
-  if (diffDays === 1) return '1d ago';
-  return `${diffDays}d ago`;
-}

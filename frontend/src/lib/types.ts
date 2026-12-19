@@ -131,9 +131,19 @@ export interface TodayData {
   flags: Flag[];
   day_flags: EntryFlag[];
   last_logged_dates: Record<string, string>;
+  total_entry_counts: Record<string, number>;
   entries: TodayEntry[];
   rollups: {
     entry_count: number;
     property_sums: Record<string, number>;
   };
+}
+
+export interface TrackableEntriesResponse {
+  trackable: Trackable;
+  record_groups: RecordGroup[];
+  properties: Property[];
+  tags: Tag[];
+  total_count: number;
+  entries: TodayEntry[];
 }

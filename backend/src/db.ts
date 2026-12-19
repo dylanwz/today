@@ -8,20 +8,30 @@ export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
 });
 
+export const LIMITS = {
+  entityName: 32,     // groups, trackables, record_groups, property keys/labels
+  tagOrFlagName: 24,  // compact pill badges (tags, flags)
+  unit: 16,           // property units (e.g. "kg", "min/km")
+  emoji: 16,          // supports multi-codepoint ZWJ emojis
+  pinnedMeta: 160,    // concise persistent cue banner
+  entryNote: 280,     // short micro-note per logged entry
+  textValue: 120,     // text property values (e.g. food description)
+} as const;
+
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS groups (
   group_id UUID PRIMARY KEY,
   parent_id UUID REFERENCES groups(group_id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
+  name TEXT NOT NULL CHECK (char_length(name) <= ${LIMITS.entityName}),
   sort_order INT
 );
 
 CREATE TABLE IF NOT EXISTS trackables (
   trackable_id UUID PRIMARY KEY,
   group_id UUID NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  emoji TEXT,
-  pinned_meta TEXT,
+  name TEXT NOT NULL CHECK (char_length(name) <= ${LIMITS.entityName}),
+  emoji TEXT CHECK (emoji IS NULL OR char_length(emoji) <= ${LIMITS.emoji}),
+  pinned_meta TEXT CHECK (pinned_meta IS NULL OR char_length(pinned_meta) <= ${LIMITS.pinnedMeta}),
   sort_order INT
 );
 
@@ -29,7 +39,7 @@ CREATE TABLE IF NOT EXISTS record_groups (
   record_group_id UUID PRIMARY KEY,
   trackable_id UUID NOT NULL REFERENCES trackables(trackable_id) ON DELETE CASCADE,
   parent_record_group_id UUID REFERENCES record_groups(record_group_id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
+  name TEXT NOT NULL CHECK (char_length(name) <= ${LIMITS.entityName}),
   sort_order INT,
   UNIQUE (trackable_id, name)
 );
@@ -38,10 +48,10 @@ CREATE TABLE IF NOT EXISTS properties (
   property_id UUID PRIMARY KEY,
   trackable_id UUID NOT NULL REFERENCES trackables(trackable_id) ON DELETE CASCADE,
   record_group_id UUID REFERENCES record_groups(record_group_id) ON DELETE CASCADE,
-  key TEXT NOT NULL,
-  label TEXT NOT NULL,
+  key TEXT NOT NULL CHECK (char_length(key) <= ${LIMITS.entityName}),
+  label TEXT NOT NULL CHECK (char_length(label) <= ${LIMITS.entityName}),
   data_type TEXT NOT NULL CHECK (data_type IN ('number', 'boolean', 'text')),
-  unit TEXT,
+  unit TEXT CHECK (unit IS NULL OR char_length(unit) <= ${LIMITS.unit}),
   sort_order INT,
   UNIQUE (trackable_id, key)
 );
@@ -51,7 +61,7 @@ CREATE TABLE IF NOT EXISTS entries (
   trackable_id UUID NOT NULL REFERENCES trackables(trackable_id) ON DELETE CASCADE,
   logged_date DATE NOT NULL,
   logged_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  note TEXT
+  note TEXT CHECK (note IS NULL OR char_length(note) <= ${LIMITS.entryNote})
 );
 
 CREATE TABLE IF NOT EXISTS entry_rows (
@@ -70,13 +80,13 @@ CREATE TABLE IF NOT EXISTS entry_values (
   row_id UUID REFERENCES entry_rows(row_id) ON DELETE CASCADE,
   num_val NUMERIC,
   bool_val BOOLEAN,
-  text_val TEXT,
+  text_val TEXT CHECK (text_val IS NULL OR char_length(text_val) <= ${LIMITS.textValue}),
   UNIQUE (entry_id, property_id, row_id)
 );
 
 CREATE TABLE IF NOT EXISTS tags (
   tag_id UUID PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE
+  name TEXT NOT NULL UNIQUE CHECK (char_length(name) <= ${LIMITS.tagOrFlagName})
 );
 
 CREATE TABLE IF NOT EXISTS tag_assignments (
@@ -87,7 +97,7 @@ CREATE TABLE IF NOT EXISTS tag_assignments (
 
 CREATE TABLE IF NOT EXISTS flags (
   flag_id UUID PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE
+  name TEXT NOT NULL UNIQUE CHECK (char_length(name) <= ${LIMITS.tagOrFlagName})
 );
 
 CREATE TABLE IF NOT EXISTS flag_assignments (

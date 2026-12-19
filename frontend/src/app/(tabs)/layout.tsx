@@ -2,6 +2,7 @@ import { Suspense, type ReactNode } from 'react';
 import { BottomNav } from '../../components/BottomNav';
 import { BrandHeader } from '../../components/BrandHeader';
 import { DatePickerButton } from '../../components/DatePickerButton';
+import { TabsHeaderSlot } from '../../components/TabsHeaderSlot';
 import { TAB_LIST } from '../../lib/routes';
 
 function BottomNavFallback() {
@@ -14,7 +15,7 @@ function BottomNavFallback() {
         {TAB_LIST.map((tab) => (
           <div
             key={tab.href}
-            className="rounded-full py-2.5 text-center text-sm font-bold text-pearl-aqua-700/60"
+            className="rounded-full py-2.5 text-center text-[13px] font-bold text-pearl-aqua-700/60"
           >
             {tab.label}
           </div>
@@ -27,19 +28,21 @@ function BottomNavFallback() {
 export default function TabsLayout({ children }: { children: ReactNode }) {
   return (
     <main className="flex min-h-[100dvh] flex-col bg-background text-pearl-aqua-900">
-      <div className="mx-auto flex w-full max-w-[440px] flex-1 flex-col gap-5 px-5 pt-[calc(1.5rem+env(safe-area-inset-top))] pb-[calc(6.5rem+env(safe-area-inset-bottom))]">
-        {/* Persistent header stays mounted across all tab navigations */}
-        <BrandHeader
-          action={
-            <Suspense
-              fallback={
+      <div className="mx-auto flex w-full max-w-[440px] flex-1 flex-col gap-4 px-5 pt-[calc(1.25rem+env(safe-area-inset-top))] pb-[calc(6.5rem+env(safe-area-inset-bottom))]">
+        {/* Persistent header stays mounted across tabs, hides inside trackable chat */}
+        <Suspense
+          fallback={
+            <BrandHeader
+              action={
                 <div className="h-10 w-10 rounded-full bg-jasmine-100" aria-hidden="true" />
               }
-            >
-              <DatePickerButton />
-            </Suspense>
+            />
           }
-        />
+        >
+          <TabsHeaderSlot>
+            <BrandHeader action={<DatePickerButton />} />
+          </TabsHeaderSlot>
+        </Suspense>
 
         {children}
       </div>

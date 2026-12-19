@@ -1,3 +1,4 @@
+import type { PoolClient } from 'pg';
 import { pool } from './db.js';
 
 export interface Group {
@@ -57,6 +58,24 @@ export interface EntryFlag {
   name: string;
 }
 
+export interface EntryRowRecord {
+  row_id: string;
+  entry_id: string;
+  record_group_id: string;
+  parent_row_id: string | null;
+  position: number;
+}
+
+export interface EntryValueRecord {
+  value_id: string;
+  entry_id: string;
+  property_id: string;
+  row_id: string | null;
+  num_val: string | null;
+  bool_val: boolean | null;
+  text_val: string | null;
+}
+
 export interface EntryRowInput {
   row_id: string;
   record_group_id: string;
@@ -89,6 +108,130 @@ export interface CreateEntryInput {
   flags?: EntryFlagInput[];
 }
 
+export interface UpdateEntryInput {
+  logged_date: string;
+  logged_at?: string;
+  note?: string | null;
+  rows?: EntryRowInput[];
+  values?: EntryValueInput[];
+  flags?: EntryFlagInput[];
+}
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+/** Enforces max 2 levels and returns parent rows ordered before child rows. */
+function validateAndOrderRows(rows: EntryRowInput[]): EntryRowInput[] | null {
+  const parentRows = rows.filter((r) => !r.parent_row_id);
+  const childRows = rows.filter((r) => Boolean(r.parent_row_id));
+  const parentRowIds = new Set(parentRows.map((r) => r.row_id));
+
+  for (const child of childRows) {
+    if (!child.parent_row_id || !parentRowIds.has(child.parent_row_id)) {
+      return null;
+    }
+  }
+  return [...parentRows, ...childRows];
+}
+
+async function insertEntryChildren(
+  client: PoolClient,
+  entryId: string,
+  orderedRows: EntryRowInput[],
+  values: EntryValueInput[],
+  flags: EntryFlagInput[]
+) {
+  for (const row of orderedRows) {
+    await client.query(
+      `INSERT INTO entry_rows (row_id, entry_id, record_group_id, parent_row_id, position)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [row.row_id, entryId, row.record_group_id, row.parent_row_id ?? null, row.position]
+    );
+  }
+
+  for (const val of values) {
+    await client.query(
+      `INSERT INTO entry_values (value_id, entry_id, property_id, row_id, num_val, bool_val, text_val)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [
+        val.value_id,
+        entryId,
+        val.property_id,
+        val.row_id ?? null,
+        val.num_val ?? null,
+        val.bool_val ?? null,
+        val.text_val ?? null,
+      ]
+    );
+  }
+
+  for (const flag of flags) {
+    await client.query(
+      `INSERT INTO flag_assignments (flag_id, entry_id, target_date)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (flag_id, entry_id) DO UPDATE SET target_date = EXCLUDED.target_date`,
+      [flag.flag_id, entryId, flag.target_date ?? null]
+    );
+  }
+}
+
+async function loadEntryChildrenBatch(entryIds: string[]) {
+  const rowsByEntry = new Map<string, EntryRowRecord[]>();
+  const valuesByEntry = new Map<string, EntryValueRecord[]>();
+  const flagsByEntry = new Map<string, EntryFlag[]>();
+
+  if (entryIds.length === 0) {
+    return { rowsByEntry, valuesByEntry, flagsByEntry };
+  }
+
+  const [rowsRes, valsRes, flagsRes] = await Promise.all([
+    pool.query<EntryRowRecord>(
+      `SELECT row_id, entry_id, record_group_id, parent_row_id, position
+       FROM entry_rows
+       WHERE entry_id = ANY($1::uuid[])
+       ORDER BY parent_row_id NULLS FIRST, record_group_id ASC, position ASC`,
+      [entryIds]
+    ),
+    pool.query<EntryValueRecord>(
+      `SELECT value_id, entry_id, property_id, row_id, num_val, bool_val, text_val
+       FROM entry_values
+       WHERE entry_id = ANY($1::uuid[])`,
+      [entryIds]
+    ),
+    pool.query<EntryFlag>(
+      `SELECT fa.flag_id, fa.entry_id, fa.target_date::text AS target_date, f.name
+       FROM flag_assignments fa
+       JOIN flags f ON f.flag_id = fa.flag_id
+       WHERE fa.entry_id = ANY($1::uuid[])
+       ORDER BY f.name ASC`,
+      [entryIds]
+    ),
+  ]);
+
+  for (const row of rowsRes.rows) {
+    const list = rowsByEntry.get(row.entry_id) ?? [];
+    list.push(row);
+    rowsByEntry.set(row.entry_id, list);
+  }
+  for (const val of valsRes.rows) {
+    const list = valuesByEntry.get(val.entry_id) ?? [];
+    list.push(val);
+    valuesByEntry.set(val.entry_id, list);
+  }
+  for (const flag of flagsRes.rows) {
+    const list = flagsByEntry.get(flag.entry_id) ?? [];
+    list.push(flag);
+    flagsByEntry.set(flag.entry_id, list);
+  }
+
+  return { rowsByEntry, valuesByEntry, flagsByEntry };
+}
+
+// ---------------------------------------------------------------------------
+// Trackables & Schema
+// ---------------------------------------------------------------------------
+
 export async function getTrackableById(trackableId: string): Promise<Trackable | null> {
   const res = await pool.query<Trackable>(
     `SELECT trackable_id, group_id, name, emoji, pinned_meta, sort_order
@@ -99,16 +242,32 @@ export async function getTrackableById(trackableId: string): Promise<Trackable |
   return res.rows[0] ?? null;
 }
 
-export async function updateTrackableEmoji(
+export async function updateTrackable(
   trackableId: string,
-  emoji: string | null
+  patch: { emoji?: string | null; pinned_meta?: string | null }
 ): Promise<Trackable | null> {
+  const sets: string[] = [];
+  const params: unknown[] = [trackableId];
+
+  if ('emoji' in patch) {
+    params.push(patch.emoji ?? null);
+    sets.push(`emoji = $${params.length}`);
+  }
+  if ('pinned_meta' in patch) {
+    params.push(patch.pinned_meta ?? null);
+    sets.push(`pinned_meta = $${params.length}`);
+  }
+
+  if (sets.length === 0) {
+    return getTrackableById(trackableId);
+  }
+
   const res = await pool.query<Trackable>(
     `UPDATE trackables
-     SET emoji = $2
+     SET ${sets.join(', ')}
      WHERE trackable_id = $1
      RETURNING trackable_id, group_id, name, emoji, pinned_meta, sort_order`,
-    [trackableId, emoji]
+    params
   );
   return res.rows[0] ?? null;
 }
@@ -150,12 +309,47 @@ export async function getTrackableSchema(trackableId: string) {
   };
 }
 
+export async function getTrackableEntries(trackableId: string, limit = 50) {
+  const schema = await getTrackableSchema(trackableId);
+  if (!schema) return null;
+
+  const [entriesRes, countRes] = await Promise.all([
+    pool.query(
+      `SELECT entry_id, trackable_id, logged_date::text AS logged_date, logged_at, note
+       FROM entries
+       WHERE trackable_id = $1
+       ORDER BY logged_at DESC, logged_date DESC
+       LIMIT $2`,
+      [trackableId, limit]
+    ),
+    pool.query<{ count: number }>(
+      `SELECT COUNT(*)::int AS count FROM entries WHERE trackable_id = $1`,
+      [trackableId]
+    ),
+  ]);
+
+  const entryIds = entriesRes.rows.map((e) => e.entry_id);
+  const { rowsByEntry, valuesByEntry, flagsByEntry } = await loadEntryChildrenBatch(entryIds);
+
+  return {
+    ...schema,
+    total_count: countRes.rows[0]?.count ?? 0,
+    entries: entriesRes.rows.map((e) => ({
+      ...e,
+      trackable_name: schema.trackable.name,
+      rows: rowsByEntry.get(e.entry_id) ?? [],
+      values: valuesByEntry.get(e.entry_id) ?? [],
+      flags: flagsByEntry.get(e.entry_id) ?? [],
+    })),
+  };
+}
+
 export async function getLatestEntryForTrackable(trackableId: string) {
   const trackable = await getTrackableById(trackableId);
   if (!trackable) return { found: false as const, entry: null };
 
   const entryRes = await pool.query(
-    `SELECT entry_id, trackable_id, logged_date, logged_at, note
+    `SELECT entry_id, trackable_id, logged_date::text AS logged_date, logged_at, note
      FROM entries
      WHERE trackable_id = $1
      ORDER BY logged_at DESC, logged_date DESC
@@ -166,40 +360,24 @@ export async function getLatestEntryForTrackable(trackableId: string) {
   const entry = entryRes.rows[0];
   if (!entry) return { found: true as const, entry: null };
 
-  const [rowsRes, valuesRes, flagsRes] = await Promise.all([
-    pool.query(
-      `SELECT row_id, entry_id, record_group_id, parent_row_id, position
-       FROM entry_rows
-       WHERE entry_id = $1
-       ORDER BY parent_row_id NULLS FIRST, record_group_id ASC, position ASC`,
-      [entry.entry_id]
-    ),
-    pool.query(
-      `SELECT value_id, entry_id, property_id, row_id, num_val, bool_val, text_val
-       FROM entry_values
-       WHERE entry_id = $1`,
-      [entry.entry_id]
-    ),
-    pool.query<EntryFlag>(
-      `SELECT fa.flag_id, fa.entry_id, fa.target_date, f.name
-       FROM flag_assignments fa
-       JOIN flags f ON f.flag_id = fa.flag_id
-       WHERE fa.entry_id = $1
-       ORDER BY f.name ASC`,
-      [entry.entry_id]
-    ),
+  const { rowsByEntry, valuesByEntry, flagsByEntry } = await loadEntryChildrenBatch([
+    entry.entry_id,
   ]);
 
   return {
     found: true as const,
     entry: {
       ...entry,
-      rows: rowsRes.rows,
-      values: valuesRes.rows,
-      flags: flagsRes.rows,
+      rows: rowsByEntry.get(entry.entry_id) ?? [],
+      values: valuesByEntry.get(entry.entry_id) ?? [],
+      flags: flagsByEntry.get(entry.entry_id) ?? [],
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// Entries CRUD
+// ---------------------------------------------------------------------------
 
 export async function createEntryAtomic(input: CreateEntryInput) {
   const trackable = await getTrackableById(input.trackable_id);
@@ -207,16 +385,9 @@ export async function createEntryAtomic(input: CreateEntryInput) {
     return { ok: false as const, reason: 'TRACKABLE_NOT_FOUND' as const };
   }
 
-  const allRows = input.rows ?? [];
-  const parentRows = allRows.filter((r) => !r.parent_row_id);
-  const childRows = allRows.filter((r) => Boolean(r.parent_row_id));
-  const parentRowIds = new Set(parentRows.map((r) => r.row_id));
-
-  // Enforce max 2 levels: every child row must reference a top-level parent row in this entry
-  for (const child of childRows) {
-    if (!child.parent_row_id || !parentRowIds.has(child.parent_row_id)) {
-      return { ok: false as const, reason: 'INVALID_ROW_NESTING' as const };
-    }
+  const orderedRows = validateAndOrderRows(input.rows ?? []);
+  if (!orderedRows) {
+    return { ok: false as const, reason: 'INVALID_ROW_NESTING' as const };
   }
 
   const client = await pool.connect();
@@ -235,47 +406,62 @@ export async function createEntryAtomic(input: CreateEntryInput) {
       ]
     );
 
-    for (const row of [...parentRows, ...childRows]) {
-      await client.query(
-        `INSERT INTO entry_rows (row_id, entry_id, record_group_id, parent_row_id, position)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [
-          row.row_id,
-          input.entry_id,
-          row.record_group_id,
-          row.parent_row_id ?? null,
-          row.position,
-        ]
-      );
-    }
-
-    for (const val of input.values ?? []) {
-      await client.query(
-        `INSERT INTO entry_values (value_id, entry_id, property_id, row_id, num_val, bool_val, text_val)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [
-          val.value_id,
-          input.entry_id,
-          val.property_id,
-          val.row_id ?? null,
-          val.num_val ?? null,
-          val.bool_val ?? null,
-          val.text_val ?? null,
-        ]
-      );
-    }
-
-    for (const flag of input.flags ?? []) {
-      await client.query(
-        `INSERT INTO flag_assignments (flag_id, entry_id, target_date)
-         VALUES ($1, $2, $3)
-         ON CONFLICT (flag_id, entry_id) DO UPDATE SET target_date = EXCLUDED.target_date`,
-        [flag.flag_id, input.entry_id, flag.target_date ?? null]
-      );
-    }
+    await insertEntryChildren(
+      client,
+      input.entry_id,
+      orderedRows,
+      input.values ?? [],
+      input.flags ?? []
+    );
 
     await client.query('COMMIT');
     return { ok: true as const, entry_id: input.entry_id };
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function updateEntryAtomic(entryId: string, input: UpdateEntryInput) {
+  const existing = await pool.query(`SELECT entry_id FROM entries WHERE entry_id = $1`, [entryId]);
+  if (existing.rowCount === 0) {
+    return { ok: false as const, reason: 'ENTRY_NOT_FOUND' as const };
+  }
+
+  const orderedRows = validateAndOrderRows(input.rows ?? []);
+  if (!orderedRows) {
+    return { ok: false as const, reason: 'INVALID_ROW_NESTING' as const };
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    await client.query(
+      `UPDATE entries
+       SET logged_date = $2,
+           logged_at = COALESCE($3::timestamptz, logged_at),
+           note = $4
+       WHERE entry_id = $1`,
+      [entryId, input.logged_date, input.logged_at ?? null, input.note ?? null]
+    );
+
+    await client.query(`DELETE FROM entry_values WHERE entry_id = $1`, [entryId]);
+    await client.query(`DELETE FROM entry_rows WHERE entry_id = $1`, [entryId]);
+    await client.query(`DELETE FROM flag_assignments WHERE entry_id = $1`, [entryId]);
+
+    await insertEntryChildren(
+      client,
+      entryId,
+      orderedRows,
+      input.values ?? [],
+      input.flags ?? []
+    );
+
+    await client.query('COMMIT');
+    return { ok: true as const, entry_id: entryId };
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;
@@ -296,6 +482,7 @@ export async function getTodayData(dateStr: string) {
     dayFlagsRes,
     entriesRes,
     lastLoggedRes,
+    totalCountsRes,
   ] = await Promise.all([
     pool.query<Group>(
       `SELECT group_id, parent_id, name, sort_order
@@ -321,7 +508,7 @@ export async function getTodayData(dateStr: string) {
     pool.query<TagAssignment>(`SELECT trackable_id, tag_id FROM tag_assignments`),
     pool.query<Flag>(`SELECT flag_id, name FROM flags ORDER BY name ASC`),
     pool.query<EntryFlag>(
-      `SELECT fa.flag_id, fa.entry_id, fa.target_date, f.name
+      `SELECT fa.flag_id, fa.entry_id, fa.target_date::text AS target_date, f.name
        FROM flag_assignments fa
        JOIN flags f ON f.flag_id = fa.flag_id
        WHERE fa.target_date = $1
@@ -329,7 +516,8 @@ export async function getTodayData(dateStr: string) {
       [dateStr]
     ),
     pool.query(
-      `SELECT e.entry_id, e.trackable_id, t.name AS trackable_name, e.logged_date, e.logged_at, e.note
+      `SELECT e.entry_id, e.trackable_id, t.name AS trackable_name,
+              e.logged_date::text AS logged_date, e.logged_at, e.note
        FROM entries e
        JOIN trackables t ON t.trackable_id = e.trackable_id
        WHERE e.logged_date = $1
@@ -343,76 +531,15 @@ export async function getTodayData(dateStr: string) {
        GROUP BY trackable_id`,
       [dateStr]
     ),
+    pool.query<{ trackable_id: string; count: number }>(
+      `SELECT trackable_id, COUNT(*)::int AS count
+       FROM entries
+       GROUP BY trackable_id`
+    ),
   ]);
 
   const entryIds = entriesRes.rows.map((e) => e.entry_id);
-  const rowsByEntry = new Map<
-    string,
-    Array<{
-      row_id: string;
-      entry_id: string;
-      record_group_id: string;
-      parent_row_id: string | null;
-      position: number;
-    }>
-  >();
-  const valuesByEntry = new Map<
-    string,
-    Array<{
-      value_id: string;
-      entry_id: string;
-      property_id: string;
-      row_id: string | null;
-      num_val: string | null;
-      bool_val: boolean | null;
-      text_val: string | null;
-    }>
-  >();
-  const flagsByEntry = new Map<string, EntryFlag[]>();
-
-  if (entryIds.length > 0) {
-    const [rowsRes, valsRes, entryFlagsRes] = await Promise.all([
-      pool.query(
-        `SELECT row_id, entry_id, record_group_id, parent_row_id, position
-         FROM entry_rows
-         WHERE entry_id = ANY($1::uuid[])
-         ORDER BY parent_row_id NULLS FIRST, record_group_id ASC, position ASC`,
-        [entryIds]
-      ),
-      pool.query(
-        `SELECT value_id, entry_id, property_id, row_id, num_val, bool_val, text_val
-         FROM entry_values
-         WHERE entry_id = ANY($1::uuid[])`,
-        [entryIds]
-      ),
-      pool.query<EntryFlag>(
-        `SELECT fa.flag_id, fa.entry_id, fa.target_date, f.name
-         FROM flag_assignments fa
-         JOIN flags f ON f.flag_id = fa.flag_id
-         WHERE fa.entry_id = ANY($1::uuid[])
-         ORDER BY f.name ASC`,
-        [entryIds]
-      ),
-    ]);
-
-    for (const row of rowsRes.rows) {
-      const list = rowsByEntry.get(row.entry_id) ?? [];
-      list.push(row);
-      rowsByEntry.set(row.entry_id, list);
-    }
-
-    for (const v of valsRes.rows) {
-      const list = valuesByEntry.get(v.entry_id) ?? [];
-      list.push(v);
-      valuesByEntry.set(v.entry_id, list);
-    }
-
-    for (const f of entryFlagsRes.rows) {
-      const list = flagsByEntry.get(f.entry_id) ?? [];
-      list.push(f);
-      flagsByEntry.set(f.entry_id, list);
-    }
-  }
+  const { rowsByEntry, valuesByEntry, flagsByEntry } = await loadEntryChildrenBatch(entryIds);
 
   const propertySums: Record<string, number> = {};
   for (const vals of valuesByEntry.values()) {
@@ -435,6 +562,11 @@ export async function getTodayData(dateStr: string) {
     lastLoggedDates[row.trackable_id] = row.last_logged_date;
   }
 
+  const totalEntryCounts: Record<string, number> = {};
+  for (const row of totalCountsRes.rows) {
+    totalEntryCounts[row.trackable_id] = row.count;
+  }
+
   return {
     date: dateStr,
     groups: groupsRes.rows,
@@ -446,6 +578,7 @@ export async function getTodayData(dateStr: string) {
     flags: flagsRes.rows,
     day_flags: dayFlagsRes.rows,
     last_logged_dates: lastLoggedDates,
+    total_entry_counts: totalEntryCounts,
     entries: enrichedEntries,
     rollups: {
       entry_count: enrichedEntries.length,
@@ -496,7 +629,7 @@ export async function listEntries(filters: {
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   const res = await pool.query(
-    `SELECT e.entry_id, e.trackable_id, e.logged_date, e.logged_at, e.note
+    `SELECT e.entry_id, e.trackable_id, e.logged_date::text AS logged_date, e.logged_at, e.note
      FROM entries e
      ${where}
      ORDER BY e.logged_at DESC`,
@@ -507,7 +640,7 @@ export async function listEntries(filters: {
 
 export async function getEntryById(entryId: string) {
   const entryRes = await pool.query(
-    `SELECT entry_id, trackable_id, logged_date, logged_at, note
+    `SELECT entry_id, trackable_id, logged_date::text AS logged_date, logged_at, note
      FROM entries
      WHERE entry_id = $1`,
     [entryId]
@@ -515,35 +648,13 @@ export async function getEntryById(entryId: string) {
   const entry = entryRes.rows[0];
   if (!entry) return null;
 
-  const [rowsRes, valuesRes, flagsRes] = await Promise.all([
-    pool.query(
-      `SELECT row_id, entry_id, record_group_id, parent_row_id, position
-       FROM entry_rows
-       WHERE entry_id = $1
-       ORDER BY parent_row_id NULLS FIRST, record_group_id ASC, position ASC`,
-      [entryId]
-    ),
-    pool.query(
-      `SELECT value_id, entry_id, property_id, row_id, num_val, bool_val, text_val
-       FROM entry_values
-       WHERE entry_id = $1`,
-      [entryId]
-    ),
-    pool.query<EntryFlag>(
-      `SELECT fa.flag_id, fa.entry_id, fa.target_date, f.name
-       FROM flag_assignments fa
-       JOIN flags f ON f.flag_id = fa.flag_id
-       WHERE fa.entry_id = $1
-       ORDER BY f.name ASC`,
-      [entryId]
-    ),
-  ]);
+  const { rowsByEntry, valuesByEntry, flagsByEntry } = await loadEntryChildrenBatch([entryId]);
 
   return {
     entry,
-    rows: rowsRes.rows,
-    values: valuesRes.rows,
-    flags: flagsRes.rows,
+    rows: rowsByEntry.get(entryId) ?? [],
+    values: valuesByEntry.get(entryId) ?? [],
+    flags: flagsByEntry.get(entryId) ?? [],
   };
 }
 
@@ -551,6 +662,10 @@ export async function deleteEntryById(entryId: string) {
   const res = await pool.query(`DELETE FROM entries WHERE entry_id = $1`, [entryId]);
   return (res.rowCount ?? 0) > 0;
 }
+
+// ---------------------------------------------------------------------------
+// Tags & Flags
+// ---------------------------------------------------------------------------
 
 export async function listTags(): Promise<Tag[]> {
   const res = await pool.query<Tag>(`SELECT tag_id, name FROM tags ORDER BY name ASC`);
@@ -606,6 +721,11 @@ export async function createFlag(flagId: string, name: string): Promise<Flag> {
     [flagId, name]
   );
   return res.rows[0];
+}
+
+export async function deleteFlagById(flagId: string): Promise<boolean> {
+  const res = await pool.query(`DELETE FROM flags WHERE flag_id = $1`, [flagId]);
+  return (res.rowCount ?? 0) > 0;
 }
 
 export async function assignFlagToEntry(

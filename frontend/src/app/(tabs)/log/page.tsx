@@ -3,7 +3,6 @@ import { DashboardSkeleton } from '../../../components/DashboardSkeleton';
 import { DateHero } from '../../../components/DateHero';
 import { EntryList } from '../../../components/EntryList';
 import { WeekStrip } from '../../../components/WeekStrip';
-import { TABS } from '../../../lib/routes';
 import {
   fetchTodayOnServer,
   resolveDateState,
@@ -25,7 +24,7 @@ async function LogTabContent({ searchParams }: { searchParams: Promise<RawSearch
       )}
 
       <WeekStrip
-        basePath={TABS.log.href}
+        basePath="/log"
         days={weekDays}
         selectedDate={date}
         weekAnchor={weekAnchor}
@@ -33,7 +32,6 @@ async function LogTabContent({ searchParams }: { searchParams: Promise<RawSearch
       />
 
       <EntryList
-        variant="detailed"
         date={date}
         query={query}
         entries={data?.entries ?? []}

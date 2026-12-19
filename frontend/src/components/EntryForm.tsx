@@ -2,7 +2,16 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { fetchLatestEntry, fetchTrackableSchema, postEntry } from '../lib/api';
+import {
+  createFlag,
+  deleteFlag,
+  fetchLatestEntry,
+  fetchTrackableSchema,
+  postEntry,
+  updateEntry,
+} from '../lib/api';
+import { localTodayIso } from '../lib/dates';
+import { LIMITS } from '../lib/limits';
 import type {
   EntryFlagPayload,
   EntryRowPayload,
@@ -10,7 +19,7 @@ import type {
   Flag,
   Property,
   RecordGroup,
-  Tag,
+  TodayEntry,
   Trackable,
 } from '../lib/types';
 
@@ -18,11 +27,9 @@ interface Props {
   trackable: Trackable;
   date: string;
   availableFlags: Flag[];
-  groupLabel?: string;
-  groupTrackables?: Trackable[];
-  loggedTodayIds?: string[];
-  accentBgClass?: string;
-  emoji?: string;
+  initialEntry?: TodayEntry | null;
+  onFlagCreated?: (flag: Flag) => void;
+  onFlagDeleted?: (flagId: string) => void;
   onSaved: () => void;
   onCancel: () => void;
 }
@@ -30,7 +37,6 @@ interface Props {
 type ValueMap = Record<string, string | boolean>;
 type TopRowsMap = Record<string, string[]>;
 type ChildRowsMap = Record<string, string[]>;
-type SelectedFlagsMap = Record<string, { fullDay: boolean }>;
 
 function valKey(rowId: string | null, propertyId: string) {
   return `${rowId ?? 'root'}:${propertyId}`;
@@ -48,36 +54,67 @@ function formatGroupLabel(name: string) {
     .join(' ');
 }
 
-function pluralizeLabel(label: string) {
-  return label.endsWith('s') ? label : `${label}s`;
-}
-
 function compactGridColsClass(count: number) {
   if (count <= 1) return 'grid-cols-1';
   if (count === 2 || count === 4) return 'grid-cols-2';
   return 'grid-cols-3';
 }
 
+function currentLocalTimeHHMM(fromIso?: string) {
+  const dt = fromIso ? new Date(fromIso) : new Date();
+  const target = Number.isNaN(dt.getTime()) ? new Date() : dt;
+  const h = String(target.getHours()).padStart(2, '0');
+  const m = String(target.getMinutes()).padStart(2, '0');
+  return `${h}:${m}`;
+}
+
+function formatDisplayDate(iso: string) {
+  if (iso === localTodayIso()) return 'Today';
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, (m ?? 1) - 1, d ?? 1);
+  return dt.toLocaleDateString('en-US', { day: 'numeric', month: 'short' });
+}
+
+function formatDisplayTime(hhmm: string) {
+  const [hRaw, mRaw] = hhmm.split(':').map(Number);
+  const h = hRaw ?? 0;
+  const m = String(mRaw ?? 0).padStart(2, '0');
+  const period = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${m} ${period}`;
+}
+
 export function EntryForm({
-  trackable: initialTrackable,
+  trackable,
   date,
   availableFlags,
-  groupLabel,
-  groupTrackables = [],
-  loggedTodayIds = [],
-  accentBgClass = 'bg-floral-white-100',
-  emoji,
+  initialEntry = null,
+  onFlagCreated,
+  onFlagDeleted,
   onSaved,
   onCancel,
 }: Props) {
-  const [activeTrackable, setActiveTrackable] = useState<Trackable>(initialTrackable);
+  const isEditing = Boolean(initialEntry);
+  const [entryDate, setEntryDate] = useState(
+    initialEntry ? initialEntry.logged_date.slice(0, 10) : date || localTodayIso()
+  );
+  const [entryTime, setEntryTime] = useState(() =>
+    currentLocalTimeHHMM(initialEntry?.logged_at)
+  );
+  const [dateTimeEdited, setDateTimeEdited] = useState(false);
   const [recordGroups, setRecordGroups] = useState<RecordGroup[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
-  const [tags, setTags] = useState<Tag[]>([]);
   const [topRows, setTopRows] = useState<TopRowsMap>({});
   const [childRows, setChildRows] = useState<ChildRowsMap>({});
   const [values, setValues] = useState<ValueMap>({});
-  const [selectedFlags, setSelectedFlags] = useState<SelectedFlagsMap>({});
+  const [flagsList, setFlagsList] = useState<Flag[]>(availableFlags);
+  const [selectedFlagIds, setSelectedFlagIds] = useState<string[]>([]);
+  const [flagScope, setFlagScope] = useState<'entry' | 'day'>('entry');
+  const [addingFlag, setAddingFlag] = useState(false);
+  const [newFlagName, setNewFlagName] = useState('');
+  const [creatingFlag, setCreatingFlag] = useState(false);
+  const [confirmDeleteFlagId, setConfirmDeleteFlagId] = useState<string | null>(null);
+  const [deletingFlagId, setDeletingFlagId] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -90,10 +127,27 @@ export function EntryForm({
   }, []);
 
   useEffect(() => {
-    setActiveTrackable(initialTrackable);
-  }, [initialTrackable]);
+    if (!confirmDeleteFlagId && !addingFlag) return;
+    function handleOutside(e: PointerEvent) {
+      const target = e.target as HTMLElement | null;
+      if (
+        confirmDeleteFlagId &&
+        !target?.closest(`[data-flag-delete-id="${confirmDeleteFlagId}"]`)
+      ) {
+        setConfirmDeleteFlagId(null);
+      }
+      if (addingFlag && !target?.closest('[data-flag-add-control="true"]')) {
+        setAddingFlag(false);
+        setNewFlagName('');
+      }
+    }
+    document.addEventListener('pointerdown', handleOutside);
+    return () => document.removeEventListener('pointerdown', handleOutside);
+  }, [confirmDeleteFlagId, addingFlag]);
 
-  const loggedSet = useMemo(() => new Set(loggedTodayIds), [loggedTodayIds]);
+  useEffect(() => {
+    setFlagsList(availableFlags);
+  }, [availableFlags]);
 
   const topLevelProperties = useMemo(
     () => properties.filter((p) => p.record_group_id === null),
@@ -116,15 +170,21 @@ export function EntryForm({
     return map;
   }, [recordGroups]);
 
-  const showGroupNav = Boolean(groupLabel && groupTrackables.length > 1);
-
   useEffect(() => {
     function onEsc(e: KeyboardEvent) {
-      if (e.key === 'Escape') onCancel();
+      if (e.key !== 'Escape') return;
+      if (confirmDeleteFlagId) {
+        setConfirmDeleteFlagId(null);
+      } else if (addingFlag) {
+        setAddingFlag(false);
+        setNewFlagName('');
+      } else {
+        onCancel();
+      }
     }
     window.addEventListener('keydown', onEsc);
     return () => window.removeEventListener('keydown', onEsc);
-  }, [onCancel]);
+  }, [onCancel, confirmDeleteFlagId, addingFlag]);
 
   useEffect(() => {
     let active = true;
@@ -132,20 +192,29 @@ export function EntryForm({
     async function load() {
       setLoading(true);
       setError(null);
-      setSelectedFlags({});
-      setNote('');
+      if (initialEntry) {
+        setEntryDate(initialEntry.logged_date.slice(0, 10));
+        setEntryTime(currentLocalTimeHHMM(initialEntry.logged_at));
+        setDateTimeEdited(false);
+        setSelectedFlagIds(initialEntry.flags.map((f) => f.flag_id));
+        setFlagScope(initialEntry.flags.some((f) => Boolean(f.target_date)) ? 'day' : 'entry');
+        setNote(initialEntry.note ?? '');
+      } else {
+        setSelectedFlagIds([]);
+        setFlagScope('entry');
+        setNote('');
+      }
       try {
-        const [schemaRes, latestRes] = await Promise.all([
-          fetchTrackableSchema(activeTrackable.trackable_id),
-          fetchLatestEntry(activeTrackable.trackable_id),
-        ]);
+        const schemaRes = await fetchTrackableSchema(trackable.trackable_id);
+        const sourceEntry = initialEntry
+          ? initialEntry
+          : (await fetchLatestEntry(trackable.trackable_id)).entry;
         if (!active) return;
 
         const rgs = schemaRes.record_groups;
         const props = schemaRes.properties;
         setRecordGroups(rgs);
         setProperties(props);
-        setTags(schemaRes.tags);
 
         const level1Groups = rgs.filter((rg) => rg.parent_record_group_id === null);
         const childMap = new Map<string, RecordGroup[]>();
@@ -161,11 +230,11 @@ export function EntryForm({
         const initialValues: ValueMap = {};
         const rowIdMap = new Map<string, string>();
 
-        if (latestRes.entry) {
-          const parentEntryRows = latestRes.entry.rows
+        if (sourceEntry) {
+          const parentEntryRows = sourceEntry.rows
             .filter((r) => !r.parent_row_id)
             .sort((a, b) => a.position - b.position);
-          const childEntryRows = latestRes.entry.rows
+          const childEntryRows = sourceEntry.rows
             .filter((r) => Boolean(r.parent_row_id))
             .sort((a, b) => a.position - b.position);
 
@@ -188,7 +257,7 @@ export function EntryForm({
             initialChildRows[key] = [...(initialChildRows[key] ?? []), freshChildId];
           }
 
-          for (const v of latestRes.entry.values) {
+          for (const v of sourceEntry.values) {
             const mappedRowId = v.row_id ? (rowIdMap.get(v.row_id) ?? null) : null;
             const raw =
               v.num_val !== null && v.num_val !== undefined
@@ -230,7 +299,7 @@ export function EntryForm({
     return () => {
       active = false;
     };
-  }, [activeTrackable.trackable_id]);
+  }, [trackable.trackable_id, initialEntry]);
 
   function copyRowValues(fromRowId: string, toRowId: string, target: ValueMap) {
     for (const [k, v] of Object.entries(values)) {
@@ -309,22 +378,56 @@ export function EntryForm({
   }
 
   function toggleFlag(flagId: string) {
-    setSelectedFlags((prev) => {
-      if (prev[flagId]) {
-        const next = { ...prev };
-        delete next[flagId];
-        return next;
-      }
-      return { ...prev, [flagId]: { fullDay: false } };
-    });
+    setConfirmDeleteFlagId(null);
+    setSelectedFlagIds((prev) =>
+      prev.includes(flagId) ? prev.filter((id) => id !== flagId) : [...prev, flagId]
+    );
   }
 
-  function toggleFlagFullDay(flagId: string) {
-    setSelectedFlags((prev) => {
-      const current = prev[flagId];
-      if (!current) return prev;
-      return { ...prev, [flagId]: { fullDay: !current.fullDay } };
-    });
+  async function handleDeleteFlagClick(flag: Flag) {
+    if (deletingFlagId) return;
+
+    if (confirmDeleteFlagId !== flag.flag_id) {
+      setConfirmDeleteFlagId(flag.flag_id);
+      setError(null);
+      return;
+    }
+
+    setDeletingFlagId(flag.flag_id);
+    setError(null);
+    try {
+      await deleteFlag(flag.flag_id);
+      setFlagsList((prev) => prev.filter((f) => f.flag_id !== flag.flag_id));
+      setSelectedFlagIds((prev) => prev.filter((id) => id !== flag.flag_id));
+      setConfirmDeleteFlagId(null);
+      onFlagDeleted?.(flag.flag_id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to delete flag');
+    } finally {
+      setDeletingFlagId(null);
+    }
+  }
+
+  async function handleCreateFlag() {
+    const trimmed = newFlagName.trim();
+    if (!trimmed || creatingFlag) return;
+    setCreatingFlag(true);
+    try {
+      const created = await createFlag(trimmed);
+      setFlagsList((prev) =>
+        prev.some((f) => f.flag_id === created.flag_id) ? prev : [...prev, created]
+      );
+      setSelectedFlagIds((prev) =>
+        prev.includes(created.flag_id) ? prev : [...prev, created.flag_id]
+      );
+      setNewFlagName('');
+      setAddingFlag(false);
+      onFlagCreated?.(created);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to create flag');
+    } finally {
+      setCreatingFlag(false);
+    }
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -431,20 +534,54 @@ export function EntryForm({
         });
       }
 
-      const flags: EntryFlagPayload[] = Object.entries(selectedFlags).map(([flagId, cfg]) => ({
+      const flags: EntryFlagPayload[] = selectedFlagIds.map((flagId) => ({
         flag_id: flagId,
-        target_date: cfg.fullDay ? date : null,
+        target_date: flagScope === 'day' ? entryDate : null,
       }));
 
-      await postEntry({
-        entry_id: entryId,
-        trackable_id: activeTrackable.trackable_id,
-        logged_date: date,
-        note: note.trim() || null,
-        rows,
-        values: payloadValues,
-        flags,
-      });
+      let loggedAt: string | undefined;
+      if (dateTimeEdited) {
+        const now = new Date();
+        const ss = String(now.getSeconds()).padStart(2, '0');
+        const ms = String(now.getMilliseconds()).padStart(3, '0');
+        const combinedDate = new Date(`${entryDate}T${entryTime || '00:00'}:${ss}.${ms}`);
+        loggedAt = Number.isNaN(combinedDate.getTime()) ? undefined : combinedDate.toISOString();
+      } else if (initialEntry) {
+        // Preserve original timestamp when editing without changing date/time
+        loggedAt = initialEntry.logged_at;
+      } else if (entryDate !== localTodayIso()) {
+        // Viewing a non-today date without editing time: anchor to that date with current clock time
+        const now = new Date();
+        const hh = String(now.getHours()).padStart(2, '0');
+        const mm = String(now.getMinutes()).padStart(2, '0');
+        const ss = String(now.getSeconds()).padStart(2, '0');
+        const ms = String(now.getMilliseconds()).padStart(3, '0');
+        const combinedDate = new Date(`${entryDate}T${hh}:${mm}:${ss}.${ms}`);
+        loggedAt = Number.isNaN(combinedDate.getTime()) ? undefined : combinedDate.toISOString();
+      }
+      // Otherwise leave loggedAt undefined so Postgres uses exact now() with microsecond precision
+
+      if (initialEntry) {
+        await updateEntry(initialEntry.entry_id, {
+          logged_date: entryDate,
+          logged_at: loggedAt,
+          note: note.trim() || null,
+          rows,
+          values: payloadValues,
+          flags,
+        });
+      } else {
+        await postEntry({
+          entry_id: entryId,
+          trackable_id: trackable.trackable_id,
+          logged_date: entryDate,
+          logged_at: loggedAt,
+          note: note.trim() || null,
+          rows,
+          values: payloadValues,
+          flags,
+        });
+      }
 
       onSaved();
     } catch (e) {
@@ -482,6 +619,7 @@ export function EntryForm({
         step="any"
         inputMode={prop.data_type === 'number' ? 'decimal' : 'text'}
         placeholder={prop.data_type === 'number' ? '0' : prop.label}
+        maxLength={prop.data_type === 'text' ? LIMITS.textValue : undefined}
         aria-label={prop.unit ? `${prop.label} (${prop.unit})` : prop.label}
         value={typeof val === 'string' ? val : ''}
         onKeyDown={handleKeyDown}
@@ -527,11 +665,6 @@ export function EntryForm({
 
   if (!mounted) return null;
 
-  const headerEmoji =
-    activeTrackable.trackable_id === initialTrackable.trackable_id
-      ? (emoji ?? activeTrackable.emoji ?? '✨')
-      : (activeTrackable.emoji ?? '✨');
-
   const modalContent = (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-pearl-aqua-950/45 p-2.5 backdrop-blur-[2px] sm:items-center sm:p-4"
@@ -544,36 +677,27 @@ export function EntryForm({
         ref={formRef}
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="flex h-[84vh] max-h-[700px] min-h-[480px] w-full max-w-[430px] flex-col overflow-hidden rounded-[32px] bg-white px-5 pt-3 pb-4 shadow-[0_24px_64px_rgba(16,35,35,0.22)]"
+        className="flex h-[82vh] max-h-[680px] min-h-[460px] w-full max-w-[430px] flex-col overflow-hidden rounded-[30px] bg-white px-5 pt-3 pb-4 shadow-[0_24px_64px_rgba(16,35,35,0.22)]"
       >
         {/* Top Grab Handle */}
-        <div className="mx-auto mb-3 h-1.5 w-12 shrink-0 rounded-full bg-pearl-aqua-200/80" />
+        <div className="mx-auto mb-2.5 h-1.5 w-11 shrink-0 rounded-full bg-pearl-aqua-200/80" />
 
         {/* Sticky Modal Header */}
-        <div className="mb-3.5 flex shrink-0 items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <div
-              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-xl leading-none ${accentBgClass}`}
-            >
-              <span role="img" aria-hidden="true">
-                {headerEmoji}
-              </span>
-            </div>
-            <div className="min-w-0">
-              <h2 className="truncate text-[18px] font-extrabold leading-tight tracking-tight text-pearl-aqua-900">
-                {activeTrackable.name}
-              </h2>
-              <p className="mt-0.5 truncate text-[11px] font-medium text-pearl-aqua-700/75">
-                Pre-filled from last log · Enter jumps next
-              </p>
-            </div>
+        <div className="mb-3 flex shrink-0 items-start justify-between gap-3">
+          <div>
+            <h2 className="text-[20px] font-extrabold leading-tight tracking-tight text-pearl-aqua-900">
+              {isEditing ? 'Edit entry' : 'New entry'}
+            </h2>
+            <span className="mt-1.5 inline-flex items-center gap-1.5 rounded-full bg-pearl-aqua-100/85 px-3 py-0.5 text-xs font-bold text-pearl-aqua-900">
+              {trackable.name}
+            </span>
           </div>
 
           <button
             type="button"
             onClick={onCancel}
             aria-label="Close form"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-pearl-aqua-100/80 text-pearl-aqua-900 transition hover:bg-pearl-aqua-200/80"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-pearl-aqua-50 text-pearl-aqua-900 transition hover:bg-pearl-aqua-100"
           >
             <svg
               viewBox="0 0 24 24"
@@ -588,117 +712,90 @@ export function EntryForm({
           </button>
         </div>
 
-        {/* Optional Sibling Group Navigator (hidden when <= 1 trackable in group) */}
-        {showGroupNav && (
-          <div className="mb-3.5 max-h-[168px] shrink-0 overflow-y-auto rounded-[24px] bg-pearl-aqua-300/90 p-3">
-            <div className="flex items-center justify-between gap-2 rounded-full bg-white px-3.5 py-2 shadow-[0_2px_6px_rgba(16,35,35,0.05)]">
-              <div className="flex min-w-0 items-center gap-2">
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                  className="h-4.5 w-4.5 shrink-0 text-pearl-aqua-900"
-                  aria-hidden="true"
-                >
-                  <path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h3.9c.7 0 1.37.3 1.84.82l.92 1.02c.24.26.58.41.93.41h5.41A2.5 2.5 0 0 1 21 8.75v8.75A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5v-11Z" />
-                </svg>
-                <span className="truncate text-[14px] font-extrabold text-pearl-aqua-900">
-                  {groupLabel}
-                </span>
-              </div>
-              <span className="shrink-0 rounded-full bg-pearl-aqua-400/85 px-2.5 py-0.5 text-[11px] font-extrabold tabular-nums text-pearl-aqua-900">
-                {groupTrackables.length}
-              </span>
-            </div>
+        {/* Scrollable Body */}
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-0.5">
+          {/* Date & Time Row */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="relative flex cursor-pointer items-center justify-between rounded-full border border-pearl-aqua-200/90 bg-white px-3.5 py-2 text-xs font-bold text-pearl-aqua-900 transition hover:border-pearl-aqua-400">
+              <span>{formatDisplayDate(entryDate)}</span>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                className="h-3.5 w-3.5 text-pearl-aqua-700"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+              <input
+                type="date"
+                value={entryDate}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    setEntryDate(e.target.value);
+                    setDateTimeEdited(true);
+                  }
+                }}
+                aria-label="Entry date"
+                className="absolute inset-0 cursor-pointer opacity-0"
+              />
+            </label>
 
-            <div className="mt-2 space-y-1.5 pl-4">
-              {groupTrackables.map((sibling) => {
-                const isSelected = sibling.trackable_id === activeTrackable.trackable_id;
-                const isDone = loggedSet.has(sibling.trackable_id);
-
-                return (
-                  <div key={sibling.trackable_id} className="relative flex items-center">
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -left-3 top-1/2 h-[1.5px] w-3 bg-pearl-aqua-900/75"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setActiveTrackable(sibling)}
-                      className={`flex w-full items-center justify-between gap-2 rounded-full py-1.5 pr-1.5 pl-3 text-left transition ${
-                        isSelected
-                          ? 'bg-pearl-aqua-900 text-white shadow-xs'
-                          : 'bg-white/80 text-pearl-aqua-900 hover:bg-white'
-                      }`}
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span
-                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-xs leading-none ${
-                            isSelected ? 'bg-white/15' : 'bg-white'
-                          }`}
-                          role="img"
-                          aria-hidden="true"
-                        >
-                          {sibling.emoji ?? '✨'}
-                        </span>
-                        <span className="truncate text-[13px] font-bold">{sibling.name}</span>
-                      </div>
-
-                      <span
-                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${
-                          isSelected ? 'bg-pearl-aqua-300' : 'bg-white'
-                        }`}
-                      >
-                        {isDone && (
-                          <svg
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            className={`h-3 w-3 ${
-                              isSelected ? 'text-pearl-aqua-950' : 'text-pearl-aqua-600'
-                            }`}
-                            stroke="currentColor"
-                            strokeWidth="3"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          >
-                            <path d="M5 13l4 4L19 7" />
-                          </svg>
-                        )}
-                      </span>
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
+            <label className="relative flex cursor-pointer items-center justify-between rounded-full border border-pearl-aqua-200/90 bg-white px-3.5 py-2 text-xs font-bold text-pearl-aqua-900 transition hover:border-pearl-aqua-400">
+              <span>{formatDisplayTime(entryTime)}</span>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                className="h-3.5 w-3.5 text-pearl-aqua-700"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+              <input
+                type="time"
+                value={entryTime}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    setEntryTime(e.target.value);
+                    setDateTimeEdited(true);
+                  }
+                }}
+                aria-label="Entry time"
+                className="absolute inset-0 cursor-pointer opacity-0"
+              />
+            </label>
           </div>
-        )}
 
-        {/* Fixed-height Scrollable Form Container */}
-        <div className="min-h-0 flex-1 overflow-y-auto rounded-[24px] border border-pearl-aqua-200/80 bg-pearl-aqua-50/55 p-3.5">
           {loading ? (
-            <div className="flex h-full items-center justify-center py-10 text-sm font-medium text-pearl-aqua-700">
+            <div className="py-10 text-center text-sm font-medium text-pearl-aqua-700">
               Loading fields...
             </div>
           ) : (
-            <div className="space-y-4">
-              {/* Top-level regular properties (e.g. Avg HR on Running) */}
+            <>
+              {/* Top-level regular properties */}
               {topLevelProperties.length > 0 && (
-                <div className="space-y-2">
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-pearl-aqua-900">
+                <div className="space-y-1.5">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-royal-gold-700">
                     Details
                   </span>
-                  <div className="flex flex-wrap gap-2.5 rounded-[20px] bg-white p-3 shadow-[0_2px_8px_rgba(16,35,35,0.03)]">
+                  <div className="flex flex-wrap gap-2.5">
                     {topLevelProperties.map((prop) => renderPillInput(prop, null, true))}
                   </div>
                 </div>
               )}
 
-              {/* Level-1 repeatable groups (+ optional nested level-2 child rows) */}
+              {/* Repeatable Record Groups */}
               {topLevelGroups.map((rg) => {
                 const rgProps = properties.filter((p) => p.record_group_id === rg.record_group_id);
                 const childRgs = childGroupsByParent.get(rg.record_group_id) ?? [];
                 const parentRowIds = topRows[rg.record_group_id] ?? [];
                 const singular = formatGroupLabel(rg.name);
-                const plural = pluralizeLabel(singular);
+                const lastParentId = parentRowIds[parentRowIds.length - 1] ?? null;
 
                 const singleChildRg =
                   childRgs.length === 1 && rgProps.length === 0 ? childRgs[0] : null;
@@ -706,28 +803,23 @@ export function EntryForm({
                   ? properties.filter((p) => p.record_group_id === singleChildRg.record_group_id)
                   : rgProps;
 
-                // Use compact 1-line table for <=3 non-text fields (e.g. Weight + Reps, Distance + Pace);
-                // use adaptive stacked rows whenever text fields or 4+ properties are present (e.g. Food + Macros)
                 const useCompactTable =
                   tableProps.length <= 3 && !tableProps.some((p) => p.data_type === 'text');
 
                 return (
                   <div key={rg.record_group_id} className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-pearl-aqua-900">
-                        {plural}
+                    <div className="flex items-center gap-1.5 text-[11px]">
+                      <span className="font-extrabold uppercase tracking-wider text-royal-gold-700">
+                        {singular}
                       </span>
-                      <span className="rounded-full bg-pearl-aqua-100/80 px-2 py-0.5 text-[10px] font-bold tabular-nums text-pearl-aqua-800">
-                        {parentRowIds.length}
-                      </span>
+                      <span className="font-semibold text-pearl-aqua-700/60">· repeatable</span>
                     </div>
 
                     {childRgs.length === 0 || singleChildRg ? (
                       useCompactTable ? (
-                        <div className="rounded-[20px] bg-white p-3 shadow-[0_2px_8px_rgba(16,35,35,0.03)]">
-                          {/* Column header row */}
-                          <div className="mb-2 flex items-center gap-2 text-[11px] font-bold text-pearl-aqua-700/75">
-                            <span className="w-5 shrink-0 text-center">#</span>
+                        <div className="space-y-2">
+                          <div className="flex items-center gap-2 text-[11px] font-bold text-pearl-aqua-700/75">
+                            <span className="w-6 shrink-0" />
                             <div className="flex min-w-0 flex-1 items-center gap-2">
                               {tableProps.map((prop) => (
                                 <span
@@ -739,203 +831,77 @@ export function EntryForm({
                                 </span>
                               ))}
                             </div>
-                            <span className="w-11 shrink-0" aria-hidden="true" />
+                            <span className="w-7 shrink-0" />
                           </div>
 
-                          {/* Rows */}
-                          <div className="space-y-2">
-                            {parentRowIds.map((parentRowId, idx) => {
-                              if (!singleChildRg) {
-                                return (
-                                  <div key={parentRowId} className="flex items-center gap-2">
-                                    <span className="w-5 shrink-0 text-center text-xs font-extrabold text-pearl-aqua-900 tabular-nums">
-                                      {idx + 1}
-                                    </span>
-                                    <div className="flex min-w-0 flex-1 items-center gap-2">
-                                      {tableProps.map((prop) => renderPillInput(prop, parentRowId))}
-                                    </div>
-                                    <div className="flex w-11 shrink-0 items-center justify-end">
-                                      {parentRowIds.length > 1 && (
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            removeTopRow(rg.record_group_id, parentRowId)
-                                          }
-                                          aria-label={`Remove ${singular} ${idx + 1}`}
-                                          className="flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold text-pearl-aqua-600 transition hover:bg-pearl-aqua-50 hover:text-floral-white-800"
-                                        >
-                                          ✕
-                                        </button>
-                                      )}
-                                    </div>
-                                  </div>
-                                );
-                              }
-
-                              const cRowIds =
-                                childRows[
-                                  childRowsKey(parentRowId, singleChildRg.record_group_id)
-                                ] ?? [];
-
-                              return (
-                                <div key={parentRowId} className="space-y-1.5">
-                                  {cRowIds.map((childRowId, childIdx) => (
-                                    <div key={childRowId} className="flex items-center gap-2">
-                                      <span
-                                        className={`w-5 shrink-0 text-center text-xs tabular-nums ${
-                                          childIdx === 0
-                                            ? 'font-extrabold text-pearl-aqua-900'
-                                            : 'font-bold text-pearl-aqua-500'
-                                        }`}
-                                      >
-                                        {childIdx === 0 ? idx + 1 : '↳'}
-                                      </span>
-
-                                      <div className="flex min-w-0 flex-1 items-center gap-2">
-                                        {tableProps.map((prop) =>
-                                          renderPillInput(prop, childRowId)
-                                        )}
-                                      </div>
-
-                                      <div className="flex w-11 shrink-0 items-center justify-end gap-0.5">
-                                        {childIdx === 0 ? (
-                                          <>
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                addChildRow(
-                                                  parentRowId,
-                                                  singleChildRg.record_group_id
-                                                )
-                                              }
-                                              title={`Add ${formatGroupLabel(singleChildRg.name)}`}
-                                              aria-label={`Add ${formatGroupLabel(singleChildRg.name)} to ${singular} ${idx + 1}`}
-                                              className="flex h-6 w-6 items-center justify-center rounded-full bg-pearl-aqua-50 text-xs font-extrabold text-pearl-aqua-800 transition hover:bg-jasmine-200 hover:text-pearl-aqua-950"
-                                            >
-                                              +
-                                            </button>
-                                            {parentRowIds.length > 1 && (
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  removeTopRow(rg.record_group_id, parentRowId)
-                                                }
-                                                aria-label={`Remove ${singular} ${idx + 1}`}
-                                                className="flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold text-pearl-aqua-500 transition hover:bg-pearl-aqua-50 hover:text-floral-white-800"
-                                              >
-                                                ✕
-                                              </button>
-                                            )}
-                                          </>
-                                        ) : (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              removeChildRow(
-                                                parentRowId,
-                                                singleChildRg.record_group_id,
-                                                childRowId
-                                              )
-                                            }
-                                            aria-label={`Remove ${formatGroupLabel(singleChildRg.name)} ${childIdx + 1}`}
-                                            className="flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold text-pearl-aqua-500 transition hover:bg-pearl-aqua-50 hover:text-floral-white-800"
-                                          >
-                                            ✕
-                                          </button>
-                                        )}
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      ) : (
-                        /* Adaptive stacked cards: full-width text fields + balanced grid for numeric/boolean fields */
-                        <div className="space-y-2.5">
                           {parentRowIds.map((parentRowId, idx) => {
                             if (!singleChildRg) {
                               return (
-                                <div
-                                  key={parentRowId}
-                                  className="rounded-[20px] bg-white p-3.5 shadow-[0_2px_8px_rgba(16,35,35,0.03)]"
-                                >
-                                  <div className="mb-2 flex items-center justify-between gap-2">
-                                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-pearl-aqua-900">
-                                      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-pearl-aqua-50 text-[11px] font-extrabold text-pearl-aqua-800 tabular-nums">
-                                        {idx + 1}
-                                      </span>
-                                      {singular} {idx + 1}
-                                    </span>
+                                <div key={parentRowId} className="flex items-center gap-2">
+                                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-pearl-aqua-100/80 text-[11px] font-extrabold text-pearl-aqua-900 tabular-nums">
+                                    {idx + 1}
+                                  </span>
+                                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                                    {tableProps.map((prop) => renderPillInput(prop, parentRowId))}
+                                  </div>
+                                  <div className="flex w-7 shrink-0 justify-end">
                                     {parentRowIds.length > 1 && (
                                       <button
                                         type="button"
-                                        onClick={() =>
-                                          removeTopRow(rg.record_group_id, parentRowId)
-                                        }
+                                        onClick={() => removeTopRow(rg.record_group_id, parentRowId)}
                                         aria-label={`Remove ${singular} ${idx + 1}`}
-                                        className="flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold text-pearl-aqua-600 transition hover:bg-pearl-aqua-50 hover:text-floral-white-800"
+                                        className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-pearl-aqua-600 hover:bg-pearl-aqua-50 hover:text-pearl-aqua-950"
                                       >
                                         ✕
                                       </button>
                                     )}
                                   </div>
-                                  {renderAdaptiveRowFields(tableProps, parentRowId)}
                                 </div>
                               );
                             }
 
                             const cRowIds =
-                              childRows[
-                                childRowsKey(parentRowId, singleChildRg.record_group_id)
-                              ] ?? [];
+                              childRows[childRowsKey(parentRowId, singleChildRg.record_group_id)] ??
+                              [];
 
                             return (
-                              <div
-                                key={parentRowId}
-                                className="space-y-2.5 rounded-[20px] bg-white p-3.5 shadow-[0_2px_8px_rgba(16,35,35,0.03)]"
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-pearl-aqua-900">
-                                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-pearl-aqua-50 text-[11px] font-extrabold text-pearl-aqua-800 tabular-nums">
-                                      {idx + 1}
-                                    </span>
-                                    {singular} {idx + 1}
-                                  </span>
-                                  <div className="flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        addChildRow(parentRowId, singleChildRg.record_group_id)
-                                      }
-                                      className="rounded-full bg-pearl-aqua-50 px-2.5 py-0.5 text-[11px] font-bold text-pearl-aqua-900 hover:bg-jasmine-100"
-                                    >
-                                      + {formatGroupLabel(singleChildRg.name)}
-                                    </button>
-                                    {parentRowIds.length > 1 && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          removeTopRow(rg.record_group_id, parentRowId)
-                                        }
-                                        aria-label={`Remove ${singular} ${idx + 1}`}
-                                        className="flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold text-pearl-aqua-600 transition hover:bg-pearl-aqua-50 hover:text-floral-white-800"
-                                      >
-                                        ✕
-                                      </button>
+                              <div key={parentRowId} className="space-y-1.5">
+                                {cRowIds.map((childRowId, childIdx) => (
+                                  <div
+                                    key={childRowId}
+                                    className={`flex items-center gap-2 ${
+                                      childIdx > 0 ? 'pl-3' : ''
+                                    }`}
+                                  >
+                                    {childIdx === 0 ? (
+                                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-pearl-aqua-100/80 text-[11px] font-extrabold text-pearl-aqua-900 tabular-nums">
+                                        {idx + 1}
+                                      </span>
+                                    ) : (
+                                      <span className="w-5 shrink-0 text-center font-mono text-xs font-bold text-pearl-aqua-500">
+                                        ↳
+                                      </span>
                                     )}
-                                  </div>
-                                </div>
 
-                                <div className="divide-y divide-pearl-aqua-100">
-                                  {cRowIds.map((childRowId, childIdx) => (
-                                    <div
-                                      key={childRowId}
-                                      className="flex items-start gap-2 pt-2.5 first:pt-0"
-                                    >
-                                      {renderAdaptiveRowFields(tableProps, childRowId)}
-                                      {cRowIds.length > 1 && (
+                                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                                      {tableProps.map((prop) => renderPillInput(prop, childRowId))}
+                                    </div>
+
+                                    <div className="flex w-7 shrink-0 justify-end">
+                                      {childIdx === 0 ? (
+                                        parentRowIds.length > 1 && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              removeTopRow(rg.record_group_id, parentRowId)
+                                            }
+                                            aria-label={`Remove ${singular} ${idx + 1}`}
+                                            className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-pearl-aqua-600 hover:bg-pearl-aqua-50 hover:text-pearl-aqua-950"
+                                          >
+                                            ✕
+                                          </button>
+                                        )
+                                      ) : (
                                         <button
                                           type="button"
                                           onClick={() =>
@@ -946,56 +912,79 @@ export function EntryForm({
                                             )
                                           }
                                           aria-label={`Remove ${formatGroupLabel(singleChildRg.name)} ${childIdx + 1}`}
-                                          className="mt-5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-pearl-aqua-500 transition hover:bg-pearl-aqua-50 hover:text-floral-white-800"
+                                          className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-pearl-aqua-600 hover:bg-pearl-aqua-50 hover:text-pearl-aqua-950"
                                         >
                                           ✕
                                         </button>
                                       )}
                                     </div>
-                                  ))}
-                                </div>
+                                  </div>
+                                ))}
                               </div>
                             );
                           })}
                         </div>
-                      )
-                    ) : (
-                      /* Mixed parent properties + child groups fallback */
-                      <div className="space-y-2.5">
-                        {parentRowIds.map((parentRowId, idx) => (
-                          <div
-                            key={parentRowId}
-                            className="space-y-2.5 rounded-[20px] bg-white p-3.5 shadow-[0_2px_8px_rgba(16,35,35,0.03)]"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-extrabold text-pearl-aqua-900">
-                                {singular} {idx + 1}
-                              </span>
-                              <div className="flex items-center gap-1.5">
-                                {childRgs.map((childRg) => (
-                                  <button
-                                    key={childRg.record_group_id}
-                                    type="button"
-                                    onClick={() => addChildRow(parentRowId, childRg.record_group_id)}
-                                    className="rounded-full bg-pearl-aqua-50 px-2.5 py-0.5 text-[11px] font-bold text-pearl-aqua-900 hover:bg-jasmine-100"
-                                  >
-                                    + {formatGroupLabel(childRg.name)}
-                                  </button>
-                                ))}
+                      ) : (
+                        <div className="space-y-2.5">
+                          {parentRowIds.map((parentRowId, idx) => (
+                            <div
+                              key={parentRowId}
+                              className="rounded-2xl border border-pearl-aqua-100 bg-pearl-aqua-50/40 p-3"
+                            >
+                              <div className="mb-2 flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-pearl-aqua-900">
+                                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white text-[11px] font-extrabold text-pearl-aqua-800 tabular-nums">
+                                    {idx + 1}
+                                  </span>
+                                  {singular} {idx + 1}
+                                </span>
                                 {parentRowIds.length > 1 && (
                                   <button
                                     type="button"
                                     onClick={() => removeTopRow(rg.record_group_id, parentRowId)}
-                                    className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-pearl-aqua-500 hover:bg-pearl-aqua-50"
+                                    className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-pearl-aqua-600 hover:bg-white"
                                   >
                                     ✕
                                   </button>
                                 )}
                               </div>
+                              {!singleChildRg
+                                ? renderAdaptiveRowFields(tableProps, parentRowId)
+                                : (
+                                    childRows[
+                                      childRowsKey(parentRowId, singleChildRg.record_group_id)
+                                    ] ?? []
+                                  ).map((cId) => (
+                                    <div key={cId} className="pt-2 first:pt-0">
+                                      {renderAdaptiveRowFields(tableProps, cId)}
+                                    </div>
+                                  ))}
                             </div>
-
+                          ))}
+                        </div>
+                      )
+                    ) : (
+                      <div className="space-y-2.5">
+                        {parentRowIds.map((parentRowId, idx) => (
+                          <div
+                            key={parentRowId}
+                            className="space-y-2 rounded-2xl border border-pearl-aqua-100 bg-pearl-aqua-50/40 p-3"
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-extrabold text-pearl-aqua-900">
+                                {singular} {idx + 1}
+                              </span>
+                              {parentRowIds.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => removeTopRow(rg.record_group_id, parentRowId)}
+                                  className="text-xs font-bold text-pearl-aqua-600"
+                                >
+                                  ✕
+                                </button>
+                              )}
+                            </div>
                             {rgProps.length > 0 && renderAdaptiveRowFields(rgProps, parentRowId)}
-
                             {childRgs.map((childRg) => {
                               const cProps = properties.filter(
                                 (p) => p.record_group_id === childRg.record_group_id
@@ -1004,28 +993,8 @@ export function EntryForm({
                                 childRows[childRowsKey(parentRowId, childRg.record_group_id)] ?? [];
                               return (
                                 <div key={childRg.record_group_id} className="space-y-2 pl-2">
-                                  {cIds.map((cId, cIdx) => (
-                                    <div key={cId} className="flex items-start gap-2">
-                                      <span className="mt-6 w-4 text-xs font-bold text-pearl-aqua-500">
-                                        {cIdx + 1}.
-                                      </span>
-                                      {renderAdaptiveRowFields(cProps, cId)}
-                                      {cIds.length > 1 && (
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            removeChildRow(
-                                              parentRowId,
-                                              childRg.record_group_id,
-                                              cId
-                                            )
-                                          }
-                                          className="mt-5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-pearl-aqua-500 hover:bg-pearl-aqua-50"
-                                        >
-                                          ✕
-                                        </button>
-                                      )}
-                                    </div>
+                                  {cIds.map((cId) => (
+                                    <div key={cId}>{renderAdaptiveRowFields(cProps, cId)}</div>
                                   ))}
                                 </div>
                               );
@@ -1035,84 +1004,181 @@ export function EntryForm({
                       </div>
                     )}
 
-                    {/* Bottom Add button so you never have to scroll back up while logging */}
-                    <button
-                      type="button"
-                      onClick={() => addTopRow(rg.record_group_id)}
-                      className="w-full rounded-full bg-pearl-aqua-900 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-pearl-aqua-800 active:scale-[0.99]"
-                    >
-                      + Add {singular}
-                    </button>
+                    {/* Bottom Action Pills: + Add set & + Add drop */}
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => addTopRow(rg.record_group_id)}
+                        className="rounded-full bg-pearl-aqua-900 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-pearl-aqua-800"
+                      >
+                        + Add {singular.toLowerCase()}
+                      </button>
+
+                      {lastParentId &&
+                        childRgs.map((childRg) => (
+                          <button
+                            key={childRg.record_group_id}
+                            type="button"
+                            onClick={() => addChildRow(lastParentId, childRg.record_group_id)}
+                            className="rounded-full bg-pearl-aqua-100/90 px-3.5 py-1.5 text-xs font-bold text-pearl-aqua-900 transition hover:bg-pearl-aqua-200/80"
+                          >
+                            ↳ Add {formatGroupLabel(childRg.name).toLowerCase()}
+                          </button>
+                        ))}
+                    </div>
                   </div>
                 );
               })}
 
-              {/* Flags Section */}
-              {availableFlags.length > 0 && (
-                <div className="space-y-2">
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-pearl-aqua-900">
+              {/* Note Textarea */}
+              <div className="relative">
+                <textarea
+                  rows={2}
+                  maxLength={LIMITS.entryNote}
+                  placeholder="Note (optional)"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  className="w-full resize-none rounded-2xl border border-pearl-aqua-200/90 bg-pearl-aqua-50/35 px-3.5 py-2.5 text-sm font-medium text-pearl-aqua-900 placeholder:text-pearl-aqua-600/55 focus:border-pearl-aqua-500 focus:bg-white focus:outline-none"
+                />
+                {note.length >= LIMITS.entryNote - 40 && (
+                  <span className="pointer-events-none absolute right-3 bottom-2 font-mono text-[10px] font-bold text-pearl-aqua-600">
+                    {note.length}/{LIMITS.entryNote}
+                  </span>
+                )}
+              </div>
+
+              {/* FLAGS Section with This entry | Whole day scope toggle + inline + flag */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-royal-gold-700">
                     Flags
                   </span>
+
+                  <div className="inline-flex rounded-full border border-pearl-aqua-100 bg-pearl-aqua-50/80 p-0.5 text-[11px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setFlagScope('entry')}
+                      className={`rounded-full px-2.5 py-0.5 transition ${
+                        flagScope === 'entry'
+                          ? 'bg-pearl-aqua-900 text-white'
+                          : 'text-pearl-aqua-700 hover:text-pearl-aqua-900'
+                      }`}
+                    >
+                      This entry
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFlagScope('day')}
+                      className={`rounded-full px-2.5 py-0.5 transition ${
+                        flagScope === 'day'
+                          ? 'bg-pearl-aqua-900 text-white'
+                          : 'text-pearl-aqua-700 hover:text-pearl-aqua-900'
+                      }`}
+                    >
+                      Whole day
+                    </button>
+                  </div>
+                </div>
+
+                {flagsList.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {availableFlags.map((flag) => {
-                      const selected = selectedFlags[flag.flag_id];
+                    {flagsList.map((flag) => {
+                      const isSelected = selectedFlagIds.includes(flag.flag_id);
+                      const isArmed = confirmDeleteFlagId === flag.flag_id;
+                      const isDeleting = deletingFlagId === flag.flag_id;
                       return (
-                        <div key={flag.flag_id} className="flex items-center gap-1">
+                        <div
+                          key={flag.flag_id}
+                          className={`inline-flex items-center rounded-full text-xs font-bold transition ${
+                            isArmed
+                              ? 'bg-rose-50 text-rose-800 ring-1 ring-rose-300'
+                              : isSelected
+                                ? 'bg-floral-white-500 text-pearl-aqua-950 shadow-xs'
+                                : 'bg-jasmine-100 text-jasmine-900 hover:bg-jasmine-200'
+                          }`}
+                        >
                           <button
                             type="button"
                             onClick={() => toggleFlag(flag.flag_id)}
-                            className={`rounded-full px-3 py-1 text-xs font-bold transition ${
-                              selected
-                                ? 'bg-jasmine-200 text-jasmine-950 ring-1 ring-royal-gold-400'
-                                : 'bg-pearl-aqua-100/90 text-pearl-aqua-900 hover:bg-pearl-aqua-200/70'
-                            }`}
+                            className="py-1 pr-1.5 pl-3 text-left"
                           >
                             {flag.name}
                           </button>
-                          {selected && (
-                            <button
-                              type="button"
-                              onClick={() => toggleFlagFullDay(flag.flag_id)}
-                              className={`rounded-full border px-2 py-0.5 text-[10px] font-bold transition ${
-                                selected.fullDay
-                                  ? 'border-royal-gold-500 bg-royal-gold-400 text-royal-gold-950'
-                                  : 'border-jasmine-300 bg-white text-jasmine-800'
-                              }`}
-                              title="Apply flag to entire day"
-                            >
-                              {selected.fullDay ? 'all day' : 'entry'}
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            data-flag-delete-id={flag.flag_id}
+                            disabled={isDeleting}
+                            onClick={() => handleDeleteFlagClick(flag)}
+                            aria-label={
+                              isArmed
+                                ? `Confirm permanent delete of ${flag.name}`
+                                : `Delete flag ${flag.name}`
+                            }
+                            title={
+                              isArmed
+                                ? 'Click again to permanently delete'
+                                : 'Click twice to permanently delete flag'
+                            }
+                            className={`mr-1 inline-flex items-center justify-center rounded-full text-[10px] font-extrabold transition ${
+                              isArmed
+                                ? 'bg-rose-600 px-2 py-0.5 text-white hover:bg-rose-700'
+                                : isSelected
+                                  ? 'h-4.5 w-4.5 text-pearl-aqua-950/60 hover:bg-floral-white-600/30 hover:text-pearl-aqua-950'
+                                  : 'h-4.5 w-4.5 text-jasmine-800/55 hover:bg-jasmine-300/60 hover:text-jasmine-950'
+                            }`}
+                          >
+                            {isDeleting ? '...' : isArmed ? 'Delete?' : '✕'}
+                          </button>
                         </div>
                       );
                     })}
                   </div>
-                </div>
-              )}
-
-              {/* Tags (subtle) & Optional Note */}
-              <div className="space-y-2 pt-0.5">
-                {tags.length > 0 && (
-                  <div className="flex flex-wrap gap-1">
-                    {tags.map((tag) => (
-                      <span
-                        key={tag.tag_id}
-                        className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-bold text-powder-blue-700"
-                      >
-                        #{tag.name}
-                      </span>
-                    ))}
-                  </div>
                 )}
 
-                <input
-                  data-entry-input="true"
-                  type="text"
-                  placeholder="Optional note..."
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  className="w-full rounded-full border border-pearl-aqua-200/80 bg-white px-3.5 py-2 text-xs font-medium text-pearl-aqua-900 placeholder:text-pearl-aqua-600/55 focus:border-pearl-aqua-500 focus:outline-none"
-                />
+                <div data-flag-add-control="true">
+                  {addingFlag ? (
+                    <div className="inline-flex items-center gap-1">
+                      <input
+                        type="text"
+                        value={newFlagName}
+                        onChange={(e) => setNewFlagName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleCreateFlag();
+                          } else if (e.key === 'Escape') {
+                            e.stopPropagation();
+                            setAddingFlag(false);
+                            setNewFlagName('');
+                          }
+                        }}
+                        placeholder="flag name"
+                        maxLength={LIMITS.tagOrFlagName}
+                        autoFocus
+                        className="w-28 rounded-full border border-pearl-aqua-300 bg-white px-2.5 py-1 text-xs font-semibold text-pearl-aqua-900 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={creatingFlag}
+                        onClick={handleCreateFlag}
+                        className="rounded-full bg-pearl-aqua-900 px-2.5 py-1 text-[11px] font-bold text-white"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmDeleteFlagId(null);
+                        setAddingFlag(true);
+                      }}
+                      className="rounded-full bg-pearl-aqua-100/80 px-3 py-1 text-xs font-bold text-pearl-aqua-800 transition hover:bg-pearl-aqua-200/80"
+                    >
+                      + flag
+                    </button>
+                  )}
+                </div>
               </div>
 
               {error && (
@@ -1120,16 +1186,16 @@ export function EntryForm({
                   {error}
                 </p>
               )}
-            </div>
+            </>
           )}
         </div>
 
-        {/* Sticky Footer Actions */}
+        {/* Sticky Footer */}
         <div className="mt-3.5 flex shrink-0 items-center gap-3">
           <button
             type="button"
             onClick={onCancel}
-            className="w-[38%] rounded-full border border-pearl-aqua-200 bg-white py-3 text-sm font-extrabold text-pearl-aqua-900 transition hover:bg-pearl-aqua-50"
+            className="w-[36%] rounded-full border border-pearl-aqua-200 bg-white py-3 text-sm font-extrabold text-pearl-aqua-900 transition hover:bg-pearl-aqua-50"
           >
             Cancel
           </button>
@@ -1138,7 +1204,7 @@ export function EntryForm({
             disabled={saving}
             className="flex-1 rounded-full bg-pearl-aqua-900 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-pearl-aqua-800 disabled:opacity-50"
           >
-            {saving ? 'Saving...' : 'Log Entry'}
+            {saving ? 'Saving...' : isEditing ? 'Save changes' : 'Add entry'}
           </button>
         </div>
       </form>

@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { getTrailingDays, localTodayIso } from '../lib/dates';
 import { buildRouteHref, TABS } from '../lib/routes';
@@ -14,31 +13,7 @@ export function DatePickerButton() {
   const paramWeek = searchParams.get('week');
   const tag = searchParams.get('tag');
 
-  // On the home page, show the clean profile avatar circle matching the mockup
-  if (pathname === TABS.today.href) {
-    return (
-      <Link
-        href={TABS.tags.href}
-        aria-label="Directory and profile"
-        title="Directory"
-        className="flex h-10 w-10 items-center justify-center rounded-full bg-floral-white-100 text-pearl-aqua-900 shadow-xs ring-1 ring-floral-white-200/80 transition hover:bg-floral-white-200"
-      >
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          className="h-5 w-5"
-          stroke="currentColor"
-          strokeWidth="1.9"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <circle cx="12" cy="8.5" r="3.2" />
-          <path d="M5.5 19.2c1.4-2.8 3.9-4.2 6.5-4.2s5.1 1.4 6.5 4.2" />
-        </svg>
-      </Link>
-    );
-  }
-
+  // Calendar picker on every tab (including Home v2 directory header matching the mockup)
   function handleChange(newDate: string) {
     if (!newDate) return;
     const today = localTodayIso();
@@ -49,7 +24,8 @@ export function DatePickerButton() {
     const href = buildRouteHref(pathname, {
       date: newDate === today ? undefined : newDate,
       week: nextWeek === today && newDate === today ? undefined : nextWeek,
-      tag: pathname === '/' ? tag : null,
+      tag: pathname === TABS.logs.href ? tag : null,
+      t: pathname === TABS.logs.href ? searchParams.get('t') : null,
     });
     router.push(href, { scroll: false });
   }

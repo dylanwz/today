@@ -1,6 +1,8 @@
 import { CARD_THEMES } from '../lib/cardThemes';
 import { getGroupPath } from '../lib/groups';
 import type { Flag, Group, Tag, Trackable } from '../lib/types';
+import { EmojiPickerBadge } from './EmojiPickerBadge';
+import { FlagsManager } from './FlagsManager';
 import { TrackableModalTrigger } from './TrackableModalTrigger';
 
 interface Props {
@@ -23,9 +25,9 @@ export function DirectoryView({
   return (
     <section className="space-y-4">
       <div>
-        <h3 className="text-[22px] font-extrabold tracking-tight text-pearl-aqua-900">Directory</h3>
+        <h3 className="text-[22px] font-extrabold tracking-tight text-pearl-aqua-900">Set-up</h3>
         <p className="text-xs font-medium text-pearl-aqua-700/80">
-          Groups, trackables, tags, and correlation flags
+          Groups, trackables, emojis, tags, and correlation flags
         </p>
       </div>
 
@@ -49,17 +51,22 @@ export function DirectoryView({
                   return (
                     <div
                       key={t.trackable_id}
-                      className="flex items-center justify-between gap-2 rounded-2xl bg-pearl-aqua-50/70 px-3.5 py-2.5"
+                      className="flex items-center justify-between gap-2 rounded-2xl bg-pearl-aqua-50/70 px-3 py-2"
                     >
-                      <div className="flex items-center gap-2.5">
-                        <span className="text-lg leading-none" role="img" aria-hidden="true">
-                          {t.emoji ?? theme.defaultEmoji}
-                        </span>
-                        <div>
-                          <p className="text-sm font-extrabold text-pearl-aqua-900">{t.name}</p>
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <EmojiPickerBadge
+                          trackableId={t.trackable_id}
+                          trackableName={t.name}
+                          emoji={t.emoji}
+                          fallbackEmoji={theme.defaultEmoji}
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-extrabold text-pearl-aqua-900">
+                            {t.name}
+                          </p>
                           <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                             {t.pinned_meta && (
-                              <span className="text-[11px] font-semibold text-pearl-aqua-700">
+                              <span className="truncate text-[11px] font-semibold text-pearl-aqua-700">
                                 {t.pinned_meta}
                               </span>
                             )}
@@ -78,11 +85,7 @@ export function DirectoryView({
                         trackable={t}
                         date={date}
                         availableFlags={flags}
-                        groupLabel={getGroupPath(group, groupMap)}
-                        groupTrackables={groupTrackables}
-                        accentBgClass={theme.bg}
-                        fallbackEmoji={theme.defaultEmoji}
-                        className="rounded-full bg-pearl-aqua-900 px-3 py-1 text-xs font-bold text-white transition hover:bg-pearl-aqua-800"
+                        className="shrink-0 rounded-full bg-pearl-aqua-900 px-3 py-1 text-xs font-bold text-white transition hover:bg-pearl-aqua-800"
                       >
                         + Log
                       </TrackableModalTrigger>
@@ -95,23 +98,7 @@ export function DirectoryView({
         })}
       </div>
 
-      {flags.length > 0 && (
-        <div className="rounded-[24px] bg-white p-4 shadow-[0_4px_16px_rgba(16,35,35,0.04)]">
-          <p className="text-xs font-bold uppercase tracking-wider text-royal-gold-700">
-            Available Flags
-          </p>
-          <div className="mt-2.5 flex flex-wrap gap-2">
-            {flags.map((flag) => (
-              <span
-                key={flag.flag_id}
-                className="rounded-full bg-jasmine-100 px-3 py-1 text-xs font-bold text-jasmine-900"
-              >
-                {flag.name}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
+      <FlagsManager initialFlags={flags} />
     </section>
   );
 }

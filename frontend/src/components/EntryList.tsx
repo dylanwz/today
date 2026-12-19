@@ -8,7 +8,6 @@ interface Props {
   entries: TodayEntry[];
   properties: Property[];
   recordGroups: RecordGroup[];
-  variant: 'compact' | 'detailed';
   date: string;
   query: DateQueryState;
 }
@@ -20,111 +19,28 @@ function formatTime(iso: string) {
   });
 }
 
-export function EntryList({
-  entries,
-  properties,
-  recordGroups,
-  variant,
-  date,
-  query,
-}: Props) {
-  if (variant === 'compact') {
-    if (entries.length === 0) return null;
-
-    return (
-      <section className="space-y-2.5 pt-2">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-extrabold uppercase tracking-wider text-pearl-aqua-700">
-            Logged today
-          </h3>
-          <Link
-            href={buildRouteHref(TABS.log.href, { date: query.date, week: query.week })}
-            scroll={false}
-            className="text-xs font-bold text-powder-blue-600 hover:text-powder-blue-800"
-          >
-            See all ({entries.length})
-          </Link>
-        </div>
-
-        <div className="space-y-2.5">
-          {entries.map((entry) => {
-            const summaryLines = formatEntrySummary(entry, properties, recordGroups);
-            return (
-              <div
-                key={entry.entry_id}
-                className="flex items-start justify-between gap-3 rounded-[22px] bg-white p-4 shadow-[0_4px_16px_rgba(16,35,35,0.04)]"
-              >
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-extrabold text-pearl-aqua-900">
-                      {entry.trackable_name}
-                    </span>
-                    <span className="text-[11px] font-semibold text-pearl-aqua-600">
-                      {formatTime(entry.logged_at)}
-                    </span>
-                    {entry.flags.map((flag) => (
-                      <span
-                        key={flag.flag_id}
-                        className="rounded-full bg-jasmine-100 px-2 py-0.5 text-[10px] font-bold text-jasmine-900"
-                      >
-                        {flag.name}
-                        {flag.target_date ? ' · day' : ''}
-                      </span>
-                    ))}
-                  </div>
-
-                  {entry.note && (
-                    <p className="text-xs font-medium text-pearl-aqua-700">{entry.note}</p>
-                  )}
-
-                  {summaryLines.length > 0 && (
-                    <div className="space-y-0.5 pt-0.5">
-                      {summaryLines.map((line, i) => (
-                        <div
-                          key={i}
-                          className="font-mono text-[12px] font-medium text-powder-blue-800"
-                        >
-                          {line}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <DeleteEntryButton entryId={entry.entry_id} />
-              </div>
-            );
-          })}
-        </div>
-      </section>
-    );
-  }
-
+export function EntryList({ entries, properties, recordGroups, date, query }: Props) {
   return (
     <section className="space-y-3">
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="text-[22px] font-extrabold tracking-tight text-pearl-aqua-900">
-            Daily log
-          </h3>
-          <p className="text-xs font-medium text-pearl-aqua-700/80">
-            {entries.length} logged on {date}
-          </p>
-        </div>
+      <div>
+        <h3 className="text-[22px] font-extrabold tracking-tight text-pearl-aqua-900">Daily log</h3>
+        <p className="text-xs font-medium text-pearl-aqua-700/80">
+          {entries.length} logged on {date}
+        </p>
       </div>
 
       {entries.length === 0 ? (
         <div className="rounded-[26px] border-2 border-dashed border-pearl-aqua-200 bg-white/60 p-8 text-center">
           <p className="text-sm font-bold text-pearl-aqua-900">Nothing logged yet</p>
           <p className="mt-1 text-xs font-medium text-pearl-aqua-700">
-            Jump back to Today and tap + on any card.
+            Head to Logs and open any trackable to record an entry.
           </p>
           <Link
-            href={buildRouteHref(TABS.today.href, { date: query.date, week: query.week })}
+            href={buildRouteHref(TABS.logs.href, { date: query.date, week: query.week })}
             scroll={false}
             className="mt-4 inline-block rounded-full bg-pearl-aqua-900 px-5 py-2 text-xs font-bold text-white"
           >
-            Go to Quick log
+            Go to Logs
           </Link>
         </div>
       ) : (

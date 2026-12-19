@@ -7,6 +7,7 @@ import type {
   Tag,
   TodayData,
   Trackable,
+  TrackableEntriesResponse,
   TrackableSchema,
 } from './types';
 
@@ -15,18 +16,23 @@ type ApiEnvelope<T> =
   | { status: 'error'; message: string; display: boolean };
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (init?.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+
   const res = await fetch(url, {
     ...init,
     headers: {
-      'Content-Type': 'application/json',
+      ...headers,
       ...(init?.headers ?? {}),
     },
     cache: 'no-store',
   });
 
   const json = (await res.json()) as ApiEnvelope<T>;
-  if (json.status === 'error') {
-    throw new Error(json.message);
+  if (!res.ok || json.status === 'error') {
+    throw new Error(json.status === 'error' ? json.message : `Request failed (${res.status})`);
   }
   return json.data;
 }
@@ -46,10 +52,17 @@ export function fetchLatestEntry(trackableId: string) {
   );
 }
 
+export function fetchTrackableEntries(trackableId: string, limit = 50) {
+  return apiFetch<TrackableEntriesResponse>(
+    `/api/trackables/${trackableId}/entries?limit=${encodeURIComponent(String(limit))}`
+  );
+}
+
 export function postEntry(payload: {
   entry_id: string;
   trackable_id: string;
   logged_date: string;
+  logged_at?: string;
   note?: string | null;
   rows: EntryRowPayload[];
   values: EntryValuePayload[];
@@ -57,6 +70,23 @@ export function postEntry(payload: {
 }) {
   return apiFetch<{ entry_id: string }>('/api/entries', {
     method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateEntry(
+  entryId: string,
+  payload: {
+    logged_date: string;
+    logged_at?: string;
+    note?: string | null;
+    rows: EntryRowPayload[];
+    values: EntryValuePayload[];
+    flags?: EntryFlagPayload[];
+  }
+) {
+  return apiFetch<{ entry_id: string }>(`/api/entries/${entryId}`, {
+    method: 'PUT',
     body: JSON.stringify(payload),
   });
 }
@@ -71,6 +101,13 @@ export function updateTrackableEmoji(trackableId: string, emoji: string | null) 
   return apiFetch<Trackable>(`/api/trackables/${trackableId}`, {
     method: 'PATCH',
     body: JSON.stringify({ emoji }),
+  });
+}
+
+export function updateTrackablePinnedMeta(trackableId: string, pinnedMeta: string | null) {
+  return apiFetch<Trackable>(`/api/trackables/${trackableId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ pinned_meta: pinnedMeta }),
   });
 }
 
@@ -93,6 +130,12 @@ export function createFlag(name: string) {
   return apiFetch<Flag>('/api/flags', {
     method: 'POST',
     body: JSON.stringify({ name }),
+  });
+}
+
+export function deleteFlag(flagId: string) {
+  return apiFetch<Record<string, never>>(`/api/flags/${flagId}`, {
+    method: 'DELETE',
   });
 }
 
